@@ -1,0 +1,158 @@
+//! Error types shared across the crate, plus upstream error parsing.
+//!
+//! Contract for implementers:
+//! - Upstream providers (DeepSeek, ...) return OpenAI-compatible error bodies:
+//!   `{"error": {"message": "...", "type": "...", "param": null, "code": "..."}}`.
+//!   [`Error::from_upstream`] parses that shape and falls back to a truncated
+//!   raw-body message when the body is not JSON.
+//! - Retry policy (DeepSeek docs): HTTP 408 / 429 / 5xx and transport/timeout
+//!   errors are retryable; all other 4xx are NOT retryable. See [`Error::is_retryable`].
+//! - Error messages must NEVER contain the API key.
+
+use std::time::Duration;
+
+use thiserror::Error;
+
+/// Crate-wide error type.
+#[derive(Debug, Error)]
+pub enum Error {
+    /// Client supplied an invalid tool parameter (validated before any upstream call).
+    #[error("invalid parameter: {0}")]
+    InvalidParam(String),
+
+    /// No API key available for this request.
+    #[error("missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY (stdio)")]
+    MissingCredentials,
+
+    /// Upstream returned a non-2xx HTTP status.
+    #[error("upstream HTTP {status}: {message}")]
+    Upstream {
+        status: u16,
+        /// Provider error code, e.g. `invalid_request_error`, `not_found_error`.
+        code: Option<String>,
+        message: String,
+        /// Parsed `Retry-After` header (seconds form), if present.
+        retry_after: Option<Duration>,
+    },
+
+    /// Network/transport failure while talking to the upstream.
+    #[error("upstream transport error: {0}")]
+    Transport(#[from] reqwest::Error),
+
+    /// Upstream returned 2xx but the body could not be decoded into the expected shape.
+    #[error("cannot decode upstream response: {0}")]
+    Decode(String),
+
+    /// Local (server-side) rate limiter rejected the request.
+    #[error("local rate limit exceeded, retry later")]
+    RateLimited,
+
+    /// The upstream request exceeded the configured timeout.
+    #[error("upstream request timed out")]
+    Timeout,
+}
+
+impl Error {
+    /// Whether the automatic retry policy may retry this error.
+    ///
+    /// DeepSeek: retry on 408 / 429 / 5xx and transport/timeout; never on other 4xx
+    /// (402 means "top up the account", 401 means "fix the key" — retrying is useless).
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Error::Upstream { status, .. } => matches!(status, 408 | 429) || *status >= 500,
+            Error::Transport(_) | Error::Timeout => true,
+            _ => false,
+        }
+    }
+
+    /// Build an [`Error::Upstream`] from a raw upstream response.
+    ///
+    /// `body` is the raw response body; `retry_after` should be parsed from the
+    /// `Retry-After` header by the caller (seconds form only is fine).
+    /// The fallback message is lossy-decoded and truncated to 512 chars so that
+    /// huge HTML error pages do not flood tool results or logs.
+    pub fn from_upstream(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Self {
+        #[derive(serde::Deserialize)]
+        struct Body {
+            error: Option<Inner>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Inner {
+            message: Option<String>,
+            code: Option<String>,
+        }
+
+        let parsed = serde_json::from_slice::<Body>(body)
+            .ok()
+            .and_then(|b| b.error);
+        let (message, code) = match parsed {
+            Some(inner) => (
+                inner.message.unwrap_or_else(|| format!("HTTP {status}")),
+                inner.code,
+            ),
+            None => {
+                let raw = String::from_utf8_lossy(body);
+                let truncated: String = raw.chars().take(512).collect();
+                (format!("HTTP {status}: {truncated}"), None)
+            }
+        };
+        Error::Upstream {
+            status,
+            code,
+            message,
+            retry_after,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_openai_error_body() {
+        let body = br#"{"error":{"message":"'count' must be between 1 and 50","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}"#;
+        let err = Error::from_upstream(400, None, body);
+        match err {
+            Error::Upstream {
+                status,
+                code,
+                message,
+                ..
+            } => {
+                assert_eq!(status, 400);
+                assert_eq!(code.as_deref(), Some("invalid_request_error"));
+                assert_eq!(message, "'count' must be between 1 and 50");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fallback_truncates_non_json_body() {
+        let body = vec![b'x'; 4096];
+        let err = Error::from_upstream(502, None, &body);
+        assert!(err.to_string().len() < 600);
+    }
+
+    #[test]
+    fn retry_policy_matches_docs() {
+        for status in [408u16, 429, 500, 503, 504] {
+            assert!(
+                Error::from_upstream(status, None, b"").is_retryable(),
+                "{status}"
+            );
+        }
+        for status in [400u16, 401, 402, 403, 404, 413] {
+            assert!(
+                !Error::from_upstream(status, None, b"").is_retryable(),
+                "{status}"
+            );
+        }
+        assert!(Error::Timeout.is_retryable());
+        assert!(!Error::InvalidParam("x".into()).is_retryable());
+        assert!(!Error::MissingCredentials.is_retryable());
+        assert!(!Error::RateLimited.is_retryable());
+        assert!(!Error::Decode("x".into()).is_retryable());
+    }
+}

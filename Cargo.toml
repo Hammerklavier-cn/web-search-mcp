@@ -1,0 +1,66 @@
+[package]
+name = "web-search-mcp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "High-performance MCP server for web search & fetch providers (DeepSeek first, Brave and others later)"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+default = ["deepseek", "http", "stdio"]
+# Search & fetch providers
+deepseek = []
+brave = []
+# Transports
+http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]
+stdio = ["rmcp/transport-io"]
+
+[dependencies]
+# MCP protocol (official Rust SDK). Server side only; client lives in dev-dependencies.
+rmcp = { version = "3.17", default-features = false, features = ["server", "macros"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
+axum = { version = "0.8", optional = true }
+tower = { version = "0.5", features = ["limit", "util"] }
+tower-http = { version = "0.7", optional = true, features = ["limit", "timeout", "trace"] }
+http = "1"
+bytes = "1"
+
+# Upstream HTTP. TLS = rustls with the ferritls CryptoProvider installed at startup;
+# the *-no-provider feature keeps ring/aws-lc-rs out of the build (see deny.toml).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
+# NOTE: default features include "simd" which requires nightly (portable_simd);
+# we build on stable, so opt out and keep tls12.
+ferritls-rustls = { version = "0.10", default-features = false, features = ["tls12"] }
+webpki-roots = "1"
+
+thiserror = "2"
+async-trait = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4", features = ["derive", "env"] }
+moka = { version = "0.12", features = ["future"] }
+sha2 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
+url = "2"
+rand = "0.9"
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+# AES-NI/SHA-NI acceleration for ferritls (registered at runtime in tls.rs).
+ferritls-backend-x86_64 = "0.10"
+
+[dev-dependencies]
+wiremock = "0.6"
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider", "transport-child-process"] }
+tokio = { version = "1", features = ["full", "test-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

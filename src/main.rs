@@ -1,0 +1,46 @@
+//! web-search-mcp binary entry point.
+
+use clap::Parser;
+use web_search_mcp::config::{AppConfig, Cli, Transport};
+use web_search_mcp::context::AppContext;
+use web_search_mcp::credentials::ApiKey;
+use web_search_mcp::tls;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let cli = Cli::parse();
+
+    // Logs ALWAYS go to stderr: in stdio mode stdout is the MCP channel.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    // Must run before ANY reqwest client is built (process-default provider).
+    tls::install()?;
+
+    let ctx = AppContext::new(AppConfig::from_cli(&cli))?;
+
+    match cli.transport {
+        Transport::Http => {
+            #[cfg(feature = "http")]
+            {
+                web_search_mcp::server::http::serve(ctx).await?;
+            }
+            #[cfg(not(feature = "http"))]
+            return Err("binary built without the `http` feature".into());
+        }
+        Transport::Stdio => {
+            #[cfg(feature = "stdio")]
+            {
+                let key = cli.deepseek_api_key.map(ApiKey::new);
+                web_search_mcp::server::stdio::serve(ctx, cli.provider, key).await?;
+            }
+            #[cfg(not(feature = "stdio"))]
+            return Err("binary built without the `stdio` feature".into());
+        }
+    }
+    Ok(())
+}
