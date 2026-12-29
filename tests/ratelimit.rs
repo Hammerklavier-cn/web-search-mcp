@@ -8,7 +8,6 @@ use web_search_mcp::error::Error;
 use web_search_mcp::ratelimit::RateLimiter;
 
 #[tokio::test]
-#[ignore = "M2 ratelimit task: acquire"]
 async fn burst_is_immediate_then_refills() {
     let limiter = RateLimiter::new(10, 2); // 10 qps, burst 2
     let key = ApiKey::new("k");
@@ -29,7 +28,6 @@ async fn burst_is_immediate_then_refills() {
 }
 
 #[tokio::test]
-#[ignore = "M2 ratelimit task: acquire"]
 async fn rejects_when_wait_exceeds_max_wait() {
     let limiter = RateLimiter::new(1, 1).with_max_wait(Duration::from_millis(50));
     let key = ApiKey::new("k");
@@ -39,7 +37,6 @@ async fn rejects_when_wait_exceeds_max_wait() {
 }
 
 #[tokio::test]
-#[ignore = "M2 ratelimit task: acquire"]
 async fn buckets_are_per_key() {
     let limiter = RateLimiter::new(1, 1).with_max_wait(Duration::from_millis(50));
     limiter.acquire(&ApiKey::new("a")).await.unwrap();

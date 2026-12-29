@@ -27,6 +27,9 @@ allow = [
     "CC0-1.0",
     "Unlicense",
     "AGPL-3.0-only",
+    # webpki-roots / webpki-root-certs bundle Mozilla CA data under this
+    # permissive data license.
+    "CDLA-Permissive-2.0",
 ]
 
 [bans]

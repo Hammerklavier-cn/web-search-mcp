@@ -19,7 +19,6 @@ use crate::credentials::ApiKey;
 use crate::error::Error;
 
 #[derive(Debug)]
-#[allow(dead_code)] // TODO(M2 ratelimit task): remove when implemented
 struct TokenBucket {
     tokens: f64,
     capacity: f64,
@@ -29,7 +28,6 @@ struct TokenBucket {
 
 /// Token bucket limiter shared across requests; cloneable handle.
 #[derive(Clone)]
-#[allow(dead_code)] // TODO(M2 ratelimit task): remove when implemented
 pub struct RateLimiter {
     buckets: Cache<[u8; 32], Arc<Mutex<TokenBucket>>>,
     qps: u32,
@@ -67,8 +65,45 @@ impl RateLimiter {
     ///   - else compute wait = (1 - tokens) / qps; if wait > max_wait →
     ///     `Error::RateLimited`; else release the lock, sleep(wait), retry
     ///     (loop; re-check under lock to stay fair under concurrency).
+    ///
+    /// If `qps == 0` the limiter applies no limit (tokens are never refilled
+    /// anyway, but a zero refill rate would make the wait calculation
+    /// unrepresentable, so requests are allowed immediately).
     pub async fn acquire(&self, key: &ApiKey) -> Result<(), Error> {
-        let _ = key;
-        todo!("token bucket acquire")
+        if self.qps == 0 {
+            return Ok(());
+        }
+        let fingerprint = key.fingerprint();
+        loop {
+            let burst = self.burst as f64;
+            let qps = self.qps as f64;
+            let bucket = self
+                .buckets
+                .get_with(fingerprint, async move {
+                    Arc::new(Mutex::new(TokenBucket {
+                        tokens: burst,
+                        capacity: burst,
+                        refill_per_sec: qps,
+                        last_refill: Instant::now(),
+                    }))
+                })
+                .await;
+            let mut b = bucket.lock().await;
+            let now = Instant::now();
+            b.tokens = (b.tokens
+                + now.duration_since(b.last_refill).as_secs_f64() * b.refill_per_sec)
+                .min(b.capacity);
+            b.last_refill = now;
+            if b.tokens >= 1.0 {
+                b.tokens -= 1.0;
+                return Ok(());
+            }
+            let wait = Duration::from_secs_f64((1.0 - b.tokens) / b.refill_per_sec);
+            if wait > self.max_wait {
+                return Err(Error::RateLimited);
+            }
+            drop(b); // release the lock BEFORE sleeping
+            tokio::time::sleep(wait).await;
+        }
     }
 }

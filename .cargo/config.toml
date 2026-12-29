@@ -1,0 +1,7 @@
+# ferritls-core's `simd` feature uses `#![feature(portable_simd)]` (core::simd).
+# We build on the stable toolchain and opt into that nightly feature via
+# RUSTC_BOOTSTRAP=1, applied automatically to every cargo invocation here
+# (local dev, subagents, CI). Trade-off: portable_simd is an unstable API and
+# could change with future rustc releases; pin the toolchain if that bites.
+[env]
+RUSTC_BOOTSTRAP = "1"

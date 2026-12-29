@@ -24,7 +24,6 @@ fn sample() -> CachedResponse {
 }
 
 #[tokio::test]
-#[ignore = "M2 cache task: Cache"]
 async fn disabled_by_default_is_noop() {
     let cache = Cache::new(&CacheConfig::default());
     assert!(!cache.enabled());
@@ -35,7 +34,6 @@ async fn disabled_by_default_is_noop() {
 }
 
 #[tokio::test]
-#[ignore = "M2 cache task: Cache"]
 async fn roundtrip_when_enabled() {
     let cache = enabled_cache();
     assert!(cache.enabled());
@@ -50,7 +48,6 @@ async fn roundtrip_when_enabled() {
 }
 
 #[tokio::test]
-#[ignore = "M2 cache task: Cache"]
 async fn isolated_per_key_and_params_and_provider() {
     let cache = enabled_cache();
     let key_a = ApiKey::new("a");

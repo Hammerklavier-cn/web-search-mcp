@@ -24,7 +24,6 @@ async fn post(client: &UpstreamClient, url: &str) -> Result<Value, Error> {
 }
 
 #[tokio::test]
-#[ignore = "M1 foundation task: UpstreamClient"]
 async fn retries_429_then_succeeds() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -51,7 +50,6 @@ async fn retries_429_then_succeeds() {
 }
 
 #[tokio::test]
-#[ignore = "M1 foundation task: UpstreamClient"]
 async fn does_not_retry_400() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -76,7 +74,6 @@ async fn does_not_retry_400() {
 }
 
 #[tokio::test]
-#[ignore = "M1 foundation task: UpstreamClient"]
 async fn exhausts_retries_on_500() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -96,7 +93,6 @@ async fn exhausts_retries_on_500() {
 }
 
 #[tokio::test]
-#[ignore = "M1 foundation task: UpstreamClient"]
 async fn honors_retry_after_header() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -127,7 +123,6 @@ async fn honors_retry_after_header() {
 }
 
 #[tokio::test]
-#[ignore = "M1 foundation task: UpstreamClient"]
 async fn timeout_maps_to_timeout_error() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

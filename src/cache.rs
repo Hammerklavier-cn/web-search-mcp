@@ -59,8 +59,14 @@ impl Cache {
     /// Implementation notes (M2 cache task): moka builder with
     /// `.max_capacity(cfg.max_entries)` and `.time_to_live(cfg.ttl)`.
     pub fn new(cfg: &CacheConfig) -> Self {
-        let _ = cfg;
-        todo!("build moka cache or disabled no-op")
+        if !cfg.enabled {
+            return Self { inner: None };
+        }
+        let cache = MokaCache::builder()
+            .max_capacity(cfg.max_entries)
+            .time_to_live(cfg.ttl)
+            .build();
+        Self { inner: Some(cache) }
     }
 
     pub fn enabled(&self) -> bool {
@@ -73,8 +79,8 @@ impl Cache {
         key: &ApiKey,
         params: &[u8; 32],
     ) -> Option<CachedResponse> {
-        let _ = (provider, key, params);
-        todo!("cache lookup")
+        let cache = self.inner.as_ref()?;
+        cache.get(&(provider, key.fingerprint(), *params)).await
     }
 
     pub async fn insert(
@@ -84,8 +90,11 @@ impl Cache {
         params: &[u8; 32],
         value: CachedResponse,
     ) {
-        let _ = (provider, key, params, value);
-        todo!("cache insert")
+        if let Some(cache) = &self.inner {
+            cache
+                .insert((provider, key.fingerprint(), *params), value)
+                .await;
+        }
     }
 }
 

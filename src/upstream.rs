@@ -17,10 +17,19 @@
 
 use std::time::Duration;
 
+use rand::Rng;
 use serde::{de::DeserializeOwned, Serialize};
+use tracing::{debug, warn};
 
 use crate::credentials::ApiKey;
 use crate::error::Error;
+
+/// Base delay for exponential backoff before jitter.
+const BACKOFF_BASE: Duration = Duration::from_millis(250);
+/// Upper bound applied to the exponential backoff before jitter.
+const BACKOFF_CAP: Duration = Duration::from_secs(4);
+/// Upper bound applied to any single retry wait (including Retry-After).
+const RETRY_WAIT_CAP: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct UpstreamConfig {
@@ -45,7 +54,6 @@ impl Default for UpstreamConfig {
 
 /// Cloneable handle to the shared HTTP client + retry policy.
 #[derive(Clone)]
-#[allow(dead_code)] // TODO(M1 foundation task): remove when implemented
 pub struct UpstreamClient {
     http: reqwest::Client,
     max_retries: u32,
@@ -54,13 +62,16 @@ pub struct UpstreamClient {
 impl UpstreamClient {
     /// Build the shared client. Requires `tls::install()` to have run.
     ///
-    /// Implementation notes (M1 foundation task):
+    /// Implementation notes:
     /// - Trust anchors: `rustls::RootCertStore::empty()` then
     ///   `roots.roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())`
     ///   (the `roots` field is public; pki-types versions are unified).
-    /// - TLS config: `rustls::ClientConfig::builder()` (picks up the installed
-    ///   ferritls process-default provider) `.with_root_certificates(roots)
-    ///   .with_no_client_auth()`, then
+    /// - TLS config: take the installed ferritls provider via
+    ///   `rustls::crypto::CryptoProvider::get_default()` and use
+    ///   `rustls::ClientConfig::builder_with_provider(provider)
+    ///   .with_safe_default_protocol_versions()?` (the `custom-provider` feature
+    ///   deprecates the implicit `builder()`), then `.with_root_certificates(roots)
+    ///   .with_no_client_auth()` and
     ///   `reqwest::Client::builder().tls_backend_preconfigured(tls_config)`.
     ///   See `tests/tls_smoke.rs` for a verified working example.
     /// - `.http2_prior_knowledge()` NO — use ALPN negotiation (default) so
@@ -70,13 +81,38 @@ impl UpstreamClient {
     ///   `.connect_timeout(...)`, `.timeout(...)`,
     ///   `.user_agent(concat!("web-search-mcp/", env!("CARGO_PKG_VERSION")))`.
     pub fn new(cfg: &UpstreamConfig) -> Result<Self, Error> {
-        let _ = cfg;
-        todo!("build shared reqwest client (webpki roots, pool, http2, timeouts)")
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .roots
+            .extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("tls::install() must run before building a client")
+            .clone();
+        let tls_config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("safe default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config)
+            .pool_max_idle_per_host(cfg.pool_max_idle_per_host)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .connect_timeout(cfg.connect_timeout)
+            .timeout(cfg.request_timeout)
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .http2_keep_alive_while_idle(true)
+            .user_agent(concat!("web-search-mcp/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(Error::Transport)?;
+        Ok(Self {
+            http,
+            max_retries: cfg.max_retries,
+        })
     }
 
     /// POST JSON with Bearer auth; decode a JSON response.
     ///
-    /// Implementation notes (M1 foundation task):
+    /// Implementation notes:
     /// - Header: `Authorization: Bearer {key.secret()}`; reqwest `.json(body)`
     ///   sets Content-Type.
     /// - On non-2xx: read body bytes, parse `Retry-After` (seconds form),
@@ -94,7 +130,93 @@ impl UpstreamClient {
         key: &ApiKey,
         body: &B,
     ) -> Result<R, Error> {
-        let _ = (url, key, body);
-        todo!("POST with retry/backoff policy")
+        let mut attempt: u32 = 0;
+        loop {
+            let err = match self.post_once(url, key, body, attempt).await {
+                Ok(resp) => return Ok(resp),
+                Err(err) => err,
+            };
+
+            if !err.is_retryable() || attempt >= self.max_retries {
+                return Err(err);
+            }
+
+            let retry_after = match &err {
+                Error::Upstream { retry_after, .. } => *retry_after,
+                _ => None,
+            };
+
+            // Exponential backoff with full jitter: base * 2^attempt, capped at
+            // BACKOFF_CAP before jitter.
+            let factor = 2u32.saturating_pow(attempt.min(16));
+            let backoff_cap = BACKOFF_BASE.saturating_mul(factor).min(BACKOFF_CAP);
+            let jitter: f64 = rand::rng().random_range(0.0..=1.0);
+            let mut delay = backoff_cap.mul_f64(jitter);
+            if let Some(retry_after) = retry_after {
+                delay = delay.max(retry_after);
+            }
+            delay = delay.min(RETRY_WAIT_CAP);
+
+            warn!(
+                url,
+                attempt,
+                delay_ms = delay.as_millis() as u64,
+                error = %err,
+                "retrying upstream request"
+            );
+            tokio::time::sleep(delay).await;
+            attempt += 1;
+        }
+    }
+
+    /// Perform a single POST attempt. Never logs the API key or bodies.
+    async fn post_once<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        url: &str,
+        key: &ApiKey,
+        body: &B,
+        attempt: u32,
+    ) -> Result<R, Error> {
+        debug!(method = "POST", url, attempt, "sending upstream request");
+
+        let response = self
+            .http
+            .post(url)
+            .header("Authorization", format!("Bearer {}", key.secret()))
+            .json(body)
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status = response.status();
+        debug!(
+            method = "POST",
+            url,
+            status = status.as_u16(),
+            attempt,
+            "upstream response"
+        );
+
+        if !status.is_success() {
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(Duration::from_secs);
+            let bytes = response.bytes().await.map_err(map_reqwest_error)?;
+            return Err(Error::from_upstream(status.as_u16(), retry_after, &bytes));
+        }
+
+        let bytes = response.bytes().await.map_err(map_reqwest_error)?;
+        serde_json::from_slice::<R>(&bytes).map_err(|e| Error::Decode(e.to_string()))
+    }
+}
+
+fn map_reqwest_error(err: reqwest::Error) -> Error {
+    if err.is_timeout() {
+        Error::Timeout
+    } else {
+        Error::Transport(err)
     }
 }

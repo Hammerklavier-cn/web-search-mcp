@@ -34,9 +34,11 @@ bytes = "1"
 # the *-no-provider feature keeps ring/aws-lc-rs out of the build (see deny.toml).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
-# NOTE: default features include "simd" which requires nightly (portable_simd);
-# we build on stable, so opt out and keep tls12.
-ferritls-rustls = { version = "0.10", default-features = false, features = ["tls12"] }
+# ferritls's `simd` feature uses core::simd (portable_simd, normally nightly-only).
+# We keep it enabled for a faster pure-Rust core and build on the stable
+# toolchain via RUSTC_BOOTSTRAP=1, set for every cargo invocation in
+# .cargo/config.toml (local dev, subagents and CI alike).
+ferritls-rustls = { version = "0.10", default-features = false, features = ["tls12", "simd"] }
 webpki-roots = "1"
 
 thiserror = "2"
