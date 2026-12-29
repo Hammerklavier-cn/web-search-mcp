@@ -75,6 +75,10 @@ sudo ./install.sh --no-systemd
 # or just copy/run bin/web-search-mcp directly from anywhere.
 ```
 
+For a fully manual setup you can also grab the ready-to-use unit directly from
+[`packaging/web-search-mcp.service`](packaging/web-search-mcp.service) (defaults to
+`/usr/local/bin/web-search-mcp` and `/etc/web-search-mcp/web-search-mcp.env`).
+
 ### Docker
 
 Build the image locally with the helper script (context is the repo root):

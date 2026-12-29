@@ -12,6 +12,8 @@ umask 022
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
 PROG=$(basename -- "${BASH_SOURCE[0]}")
+UNIT_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.service"
+ENV_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.env"
 
 PACKAGE_NAME=web-search-mcp
 HOMEPAGE="https://github.com/Hammerklavier-cn/web-search-mcp"
@@ -68,6 +70,9 @@ Output:
   <output-dir>/${PACKAGE_NAME}_<version>-<revision>_<debarch>.deb
 
 Notes:
+  - Run from a repository checkout: systemd unit and environment templates are
+    read from packaging/web-search-mcp.service and packaging/web-search-mcp.env.
+    Exit codes: 0 success, 1 runtime/build error, 2 invalid CLI usage.
   - Source builds invoke cargo with RUSTC_BOOTSTRAP=1 and respect
     CARGO_TARGET_DIR (default: $REPO_ROOT/target).
   - The archive is built with xz compression (-Zxz) so it installs on both
@@ -136,10 +141,10 @@ read_version() {
 normalize_upstream_version() {
     local v=$1
     if [[ -z "$v" ]]; then
-        die "upstream version must not be empty"
+        die_usage "upstream version must not be empty"
     fi
     if [[ "$v" == *$'\n'* || "$v" == *$'\r'* ]]; then
-        die "upstream version must be a single line"
+        die_usage "upstream version must be a single line"
     fi
     if [[ "$v" == *-* ]]; then
         # dpkg only treats the last '-' as the revision separator and '_' is
@@ -150,7 +155,7 @@ normalize_upstream_version() {
         v="${v//-/\~}"
     fi
     if [[ ! "$v" =~ ^[0-9][A-Za-z0-9.+~]*$ ]]; then
-        die "invalid upstream version '$1' (normalized: '$v'): it must start with a digit and contain only ASCII letters, digits, '+', '.', or '~' ('-' is converted to '~')"
+        die_usage "invalid upstream version '$1' (normalized: '$v'): it must start with a digit and contain only ASCII letters, digits, '+', '.', or '~' ('-' is converted to '~')"
     fi
     printf '%s\n' "$v"
 }
@@ -354,16 +359,16 @@ fi
 UPSTREAM_VERSION=$(normalize_upstream_version "$RAW_VERSION")
 
 if [[ ! "$REVISION" =~ ^[A-Za-z0-9.+~]+$ ]]; then
-    die "invalid Debian revision '$REVISION': it must be non-empty and contain only ASCII letters, digits, '+', '.', or '~'"
+    die_usage "invalid Debian revision '$REVISION': it must be non-empty and contain only ASCII letters, digits, '+', '.', or '~'"
 fi
 
 if [[ -n "$MAINTAINER" && ( "$MAINTAINER" == *$'\n'* || "$MAINTAINER" == *$'\r'* ) ]]; then
-    die "maintainer must be a single line"
+    die_usage "maintainer must be a single line"
 fi
 
 if [[ "$DEPENDS_SET" -eq 1 ]]; then
     if [[ "$DEPENDS_INPUT" == *$'\n'* || "$DEPENDS_INPUT" == *$'\r'* ]]; then
-        die "option '--depends' must be a single line"
+        die_usage "option '--depends' must be a single line"
     fi
     if [[ -n "$DEPENDS_INPUT" && -z "${DEPENDS_INPUT//[[:space:]]/}" ]]; then
         die_usage "option '--depends' must not be blank; pass --depends \"\" to omit the Depends field"
@@ -407,12 +412,11 @@ if ! command -v dpkg-deb >/dev/null 2>&1; then
     die "dpkg-deb not found. Run this script on Debian/Ubuntu (or inside a Debian/Ubuntu container or WSL) and install the 'dpkg' package."
 fi
 
-if [[ ! -f "$REPO_ROOT/README.md" ]]; then
-    die "README.md not found at $REPO_ROOT/README.md"
-fi
-if [[ ! -f "$REPO_ROOT/LICENSE" ]]; then
-    die "LICENSE not found at $REPO_ROOT/LICENSE"
-fi
+for _req in "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$UNIT_TEMPLATE" "$ENV_TEMPLATE"; do
+    if [[ ! -f "$_req" ]]; then
+        die "required file not found: $_req"
+    fi
+done
 
 # ---------- Obtain the binary ----------
 if [[ "$BINARY_SET" -eq 1 ]]; then
@@ -654,73 +658,32 @@ exit 0
 EOF
 chmod 0755 -- "$PKG_DIR/DEBIAN/postrm"
 
-# systemd unit: no CLI arguments in ExecStart so EnvironmentFile settings work.
-cat > "$PKG_DIR/lib/systemd/system/web-search-mcp.service" <<'EOF'
-[Unit]
-Description=web-search-mcp MCP server (HTTP)
-Documentation=https://github.com/Hammerklavier-cn/web-search-mcp
-After=network-online.target
-Wants=network-online.target
+# Render unit from canonical packaging/web-search-mcp.service, overriding only
+# ExecStart= and EnvironmentFile=. No CLI flags in ExecStart so EnvironmentFile
+# settings take effect.
+render_unit() {
+    local src=$1 dst=$2 exec_start=$3 env_file=$4
+    UNIT_EXEC_START="$exec_start" UNIT_ENV_FILE="$env_file" awk '
+        BEGIN { es = ENVIRON["UNIT_EXEC_START"]; ef = ENVIRON["UNIT_ENV_FILE"] }
+        /^ExecStart=/       { print "ExecStart=" es; next }
+        /^EnvironmentFile=/ { print "EnvironmentFile=" ef; next }
+        { print }
+    ' "$src" > "$dst" || die "failed to render unit from $src"
+    chmod 0644 -- "$dst"
+    if [[ "$(wc -l < "$src")" -ne "$(wc -l < "$dst")" ]] ||
+       [[ "$(grep -c '^ExecStart=' "$dst")" -ne 1 ]] ||
+       ! grep -Fxq -- "ExecStart=$exec_start" "$dst" ||
+       ! grep -Fxq -- "EnvironmentFile=$env_file" "$dst"; then
+        die "rendered unit failed sanity checks: $dst"
+    fi
+}
 
-[Service]
-Type=simple
-ExecStart=/usr/bin/web-search-mcp
-EnvironmentFile=-/etc/default/web-search-mcp
-Restart=on-failure
-RestartSec=2s
-DynamicUser=yes
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+render_unit "$UNIT_TEMPLATE" "$PKG_DIR/lib/systemd/system/web-search-mcp.service" \
+    "/usr/bin/web-search-mcp" "-/etc/default/web-search-mcp"
 
-[Install]
-WantedBy=multi-user.target
-EOF
-chmod 0644 -- "$PKG_DIR/lib/systemd/system/web-search-mcp.service"
-
-# /etc/default file (dpkg automatically treats files under /etc as conffiles,
-# so no DEBIAN/conffiles file is needed).
-cat > "$PKG_DIR/etc/default/web-search-mcp" <<'EOF'
-# Configuration for web-search-mcp.service (systemd EnvironmentFile).
-# Edit this file, then apply changes with:
-#   sudo systemctl restart web-search-mcp
-#
-# HTTP mode (the default) receives provider API keys from each client request
-# in the "Authorization: Bearer <key>" header, so no API key is configured
-# here. DEEPSEEK_API_KEY and BRAVE_API_KEY are only used in stdio mode.
-
-# Listen address (HTTP mode). Keep loopback unless a reverse proxy fronts it.
-WSM_LISTEN=127.0.0.1:8080
-
-# Additional allowed Host header values (comma-separated). localhost,
-# 127.0.0.1 and ::1 are always allowed. Set this when exposing the service
-# under a non-loopback hostname behind a proxy.
-# WSM_ALLOWED_HOSTS=mcp.example.com
-
-# Result cache (disabled by default).
-# WSM_CACHE_ENABLED=true
-# WSM_CACHE_TTL_SECS=300
-# WSM_CACHE_MAX_ENTRIES=10000
-
-# Logging filter (tracing EnvFilter syntax).
-# RUST_LOG=info
-
-# Upstream and concurrency tuning (defaults shown).
-# WSM_REQUEST_TIMEOUT_SECS=60
-# WSM_MAX_RETRIES=2
-# WSM_MAX_CONCURRENCY=512
-
-# stdio transport is not used by this HTTP service; DEEPSEEK_API_KEY and
-# BRAVE_API_KEY are read from the environment only when running stdio mode
-# manually (for example: web-search-mcp --transport stdio --provider deepseek).
-EOF
-chmod 0644 -- "$PKG_DIR/etc/default/web-search-mcp"
+# /etc/default file from canonical template (dpkg automatically treats files
+# under /etc as conffiles, so no DEBIAN/conffiles file is needed).
+install -m 0644 -- "$ENV_TEMPLATE" "$PKG_DIR/etc/default/web-search-mcp"
 
 # Binary, README, and machine-readable copyright with the full AGPL-3.0 text.
 install -m 0755 -- "$BINARY" "$PKG_DIR/usr/bin/$PACKAGE_NAME"

@@ -1,0 +1,31 @@
+# Canonical systemd service unit for web-search-mcp (single source of truth).
+#
+# This file is valid as-is and defaults to a manual install with the binary in
+# /usr/local/bin (also used verbatim by tar.xz). The RPM and DEB build scripts
+# copy this file and replace only the ExecStart= and EnvironmentFile= lines with
+# their distro-specific paths. Do not duplicate this unit into shell heredocs.
+[Unit]
+Description=web-search-mcp MCP server (HTTP)
+Documentation=https://github.com/Hammerklavier-cn/web-search-mcp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/web-search-mcp
+EnvironmentFile=-/etc/web-search-mcp/web-search-mcp.env
+Restart=on-failure
+RestartSec=2s
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -69,8 +69,10 @@ ENV WSM_LISTEN=0.0.0.0:8080 \
 EXPOSE 8080
 USER 10001:10001
 
+# Shell form: ${WSM_LISTEN##*:} is expanded at container runtime so overriding
+# WSM_LISTEN's port via -e WSM_LISTEN=... also updates the healthcheck port.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8080/healthz >/dev/null || exit 1
+    CMD curl -fsS "http://127.0.0.1:${WSM_LISTEN##*:}/healthz" >/dev/null || exit 1
 
 # exec form: signals (e.g. SIGTERM) go straight to the server process (PID 1);
 # no CMD on purpose so extra arguments (e.g. --transport stdio) are passed through

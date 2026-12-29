@@ -10,9 +10,13 @@
 # Works on Linux natively and on MSYS2 (where --binary lets you package an
 # already-built Linux ELF).
 set -euo pipefail
+umask 022
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+PROG="$(basename -- "${BASH_SOURCE[0]}")"
+UNIT_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.service"
+ENV_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.env"
 
 BINARY=""
 TARGET=""
@@ -24,8 +28,14 @@ KEEP_TEMP=0
 TMP_ROOT=""
 
 die() {
-  printf 'build-tar-xz.sh: error: %s\n' "$*" >&2
+  printf '%s: error: %s\n' "$PROG" "$*" >&2
   exit 1
+}
+
+die_usage() {
+  printf '%s: error: %s\n' "$PROG" "$*" >&2
+  printf "Try '%s --help' for more information.\n" "$PROG" >&2
+  exit 2
 }
 
 usage() {
@@ -70,6 +80,10 @@ Options:
   --keep-temp           Keep the temporary staging directory for debugging
                         and print its path on exit.
   -h, --help            Show this help and exit.
+
+  `--opt=value` forms are accepted. Exit codes: 0 success, 1 runtime/build
+  error, 2 invalid CLI usage. Templates are read from packaging/ in the
+  repository checkout.
 
 Build behavior:
   * Without --binary, the script runs:
@@ -153,7 +167,7 @@ EOF
 
 need_value() {
   if (($# < 2)); then
-    die "option $1 requires a value"
+    die_usage "option $1 requires a value"
   fi
 }
 
@@ -163,68 +177,68 @@ while (($# > 0)); do
   case "$1" in
     --binary)
       need_value "$@"
-      [[ -n "$2" ]] || die "option --binary requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option --binary requires a non-empty value"
       BINARY="$2"
       shift 2
       ;;
     --binary=*)
       BINARY="${1#*=}"
-      [[ -n "$BINARY" ]] || die "option --binary requires a non-empty value"
+      [[ -n "$BINARY" ]] || die_usage "option --binary requires a non-empty value"
       shift
       ;;
     --target)
       need_value "$@"
-      [[ -n "$2" ]] || die "option --target requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option --target requires a non-empty value"
       TARGET="$2"
       shift 2
       ;;
     --target=*)
       TARGET="${1#*=}"
-      [[ -n "$TARGET" ]] || die "option --target requires a non-empty value"
+      [[ -n "$TARGET" ]] || die_usage "option --target requires a non-empty value"
       shift
       ;;
     --features)
       need_value "$@"
-      [[ -n "$2" ]] || die "option --features requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option --features requires a non-empty value"
       FEATURES="$2"
       shift 2
       ;;
     --features=*)
       FEATURES="${1#*=}"
-      [[ -n "$FEATURES" ]] || die "option --features requires a non-empty value"
+      [[ -n "$FEATURES" ]] || die_usage "option --features requires a non-empty value"
       shift
       ;;
     --version)
       need_value "$@"
-      [[ -n "$2" ]] || die "option --version requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option --version requires a non-empty value"
       VERSION="$2"
       shift 2
       ;;
     --version=*)
       VERSION="${1#*=}"
-      [[ -n "$VERSION" ]] || die "option --version requires a non-empty value"
+      [[ -n "$VERSION" ]] || die_usage "option --version requires a non-empty value"
       shift
       ;;
     --arch)
       need_value "$@"
-      [[ -n "$2" ]] || die "option --arch requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option --arch requires a non-empty value"
       ARCH="$2"
       shift 2
       ;;
     --arch=*)
       ARCH="${1#*=}"
-      [[ -n "$ARCH" ]] || die "option --arch requires a non-empty value"
+      [[ -n "$ARCH" ]] || die_usage "option --arch requires a non-empty value"
       shift
       ;;
     -o|--output-dir)
       need_value "$@"
-      [[ -n "$2" ]] || die "option $1 requires a non-empty value"
+      [[ -n "$2" ]] || die_usage "option $1 requires a non-empty value"
       OUT_DIR="$2"
       shift 2
       ;;
     --output-dir=*)
       OUT_DIR="${1#*=}"
-      [[ -n "$OUT_DIR" ]] || die "option --output-dir requires a non-empty value"
+      [[ -n "$OUT_DIR" ]] || die_usage "option --output-dir requires a non-empty value"
       shift
       ;;
     --keep-temp)
@@ -238,15 +252,15 @@ while (($# > 0)); do
     --)
       shift
       if (($# > 0)); then
-        die "unexpected positional argument: $1"
+        die_usage "unexpected positional argument: $1"
       fi
       break
       ;;
     -*)
-      die "unknown option: $1 (use --help for usage)"
+      die_usage "unknown option: $1"
       ;;
     *)
-      die "unexpected positional argument: $1 (use --help for usage)"
+      die_usage "unexpected positional argument: $1"
       ;;
   esac
 done
@@ -349,27 +363,27 @@ cleanup() {
 
 if [[ -n "$OUT_DIR" ]]; then
   if [[ -z "${OUT_DIR//[[:space:]]/}" ]]; then
-    die "--output-dir must not be empty"
+    die_usage "--output-dir must not be empty"
   fi
 else
   OUT_DIR="$REPO_ROOT/dist"
 fi
 
 if [[ -n "$TARGET" && "$TARGET" != *linux* ]]; then
-  die "--target must be a Linux target (triple containing 'linux', e.g. x86_64-unknown-linux-musl); got: $TARGET"
+  die_usage "--target must be a Linux target (triple containing 'linux', e.g. x86_64-unknown-linux-musl); got: $TARGET"
 fi
 
 if [[ -n "$FEATURES" && -z "${FEATURES//[[:space:]]/}" ]]; then
-  die "--features must not be empty (omit it to use default features)"
+  die_usage "--features must not be empty (omit it to use default features)"
 fi
 
 if [[ -n "$ARCH" ]]; then
   if ! NORMALIZED_ARCH="$(normalize_arch "$ARCH")"; then
-    die "unsupported --arch '$ARCH'; use x86_64/amd64 or aarch64/arm64"
+    die_usage "unsupported --arch '$ARCH'; use x86_64/amd64 or aarch64/arm64"
   fi
 elif [[ -n "$TARGET" ]]; then
   if ! NORMALIZED_ARCH="$(infer_arch_from_target "$TARGET")"; then
-    die "cannot infer architecture from --target '$TARGET'; pass --arch x86_64 or --arch aarch64 explicitly"
+    die_usage "cannot infer architecture from --target '$TARGET'; pass --arch x86_64 or --arch aarch64 explicitly"
   fi
 else
   NORMALIZED_ARCH="x86_64"
@@ -377,7 +391,7 @@ fi
 
 if [[ -n "$VERSION" ]]; then
   if [[ ! "$VERSION" =~ ^[A-Za-z0-9.+~_-]+$ ]]; then
-    die "invalid --version '$VERSION': only [A-Za-z0-9.+~_-] are allowed (no '/', spaces, or shell-special characters)"
+    die_usage "invalid --version '$VERSION': only [A-Za-z0-9.+~_-] are allowed (no '/', spaces, or shell-special characters)"
   fi
 elif [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
   VERSION="$(read_cargo_package_version "$REPO_ROOT/Cargo.toml")"
@@ -404,12 +418,9 @@ for tool in od tr awk cp chmod mktemp mkdir mv; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool not found in PATH: $tool"
 done
 
-if [[ ! -f "$REPO_ROOT/README.md" ]]; then
-  die "README.md not found at $REPO_ROOT/README.md"
-fi
-if [[ ! -f "$REPO_ROOT/LICENSE" ]]; then
-  die "LICENSE not found at $REPO_ROOT/LICENSE"
-fi
+for _req in "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$UNIT_TEMPLATE" "$ENV_TEMPLATE"; do
+  [[ -f "$_req" ]] || die "required file not found: $_req"
+done
 
 # ------------------------------- obtain binary ------------------------------
 
@@ -474,65 +485,15 @@ chmod 0644 "$STAGE_DIR/README.md"
 cp -- "$REPO_ROOT/LICENSE" "$STAGE_DIR/LICENSE"
 chmod 0644 "$STAGE_DIR/LICENSE"
 
-# ---- systemd unit (manual install under /usr/local by default) -------------
+# ---- systemd unit and environment example (canonical templates) -----------
+# Canonical unit defaults already match manual installs (ExecStart in
+# /usr/local/bin and EnvironmentFile in /etc/web-search-mcp/...). install.sh
+# rewrites ExecStart= at install time if --prefix is not /usr/local.
 
-cat > "$STAGE_DIR/systemd/web-search-mcp.service" <<'WSM_UNIT_EOF'
-[Unit]
-Description=web-search-mcp MCP server (HTTP)
-Documentation=https://github.com/Hammerklavier-cn/web-search-mcp
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/web-search-mcp
-EnvironmentFile=-/etc/web-search-mcp/web-search-mcp.env
-Restart=on-failure
-RestartSec=2s
-DynamicUser=yes
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
-
-[Install]
-WantedBy=multi-user.target
-WSM_UNIT_EOF
+cp -- "$UNIT_TEMPLATE" "$STAGE_DIR/systemd/web-search-mcp.service"
 chmod 0644 "$STAGE_DIR/systemd/web-search-mcp.service"
 
-# ---- environment file example (systemd EnvironmentFile format) -------------
-
-cat > "$STAGE_DIR/config/web-search-mcp.env.example" <<'WSM_ENV_EOF'
-# Configuration for web-search-mcp.
-# systemd EnvironmentFile format: KEY=value (no `export`, no shell expansion).
-# Install as /etc/web-search-mcp/web-search-mcp.env and adjust as needed.
-
-# HTTP transport listen address (default transport is http).
-# Use 0.0.0.0:8080 to listen on all interfaces; keep loopback if behind a
-# reverse proxy on the same host.
-WSM_LISTEN=127.0.0.1:8080
-
-# In HTTP mode API keys are NOT configured here. Each client sends its own key
-# per request in the `Authorization: Bearer <key>` header.
-# DEEPSEEK_API_KEY / BRAVE_API_KEY are only read in stdio mode (--transport stdio).
-
-# Extra Host header values accepted when not using loopback (comma-separated).
-# Loopback hosts are always allowed. Set this when WSM_LISTEN is a LAN/public
-# address, or when a reverse proxy forwards the original Host header.
-# WSM_ALLOWED_HOSTS=mcp.example.com
-
-# Response cache (disabled by default; TTL in seconds).
-# WSM_CACHE_ENABLED=true
-# WSM_CACHE_TTL_SECS=300
-
-# Log verbosity (tracing EnvFilter syntax).
-# RUST_LOG=info
-WSM_ENV_EOF
+cp -- "$ENV_TEMPLATE" "$STAGE_DIR/config/web-search-mcp.env.example"
 chmod 0644 "$STAGE_DIR/config/web-search-mcp.env.example"
 
 # ---- install.sh (manual install helper) ------------------------------------

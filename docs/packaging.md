@@ -1,15 +1,48 @@
 # Packaging guide
 
-Packaging scripts live in `scripts/` and are self-contained. None of them need
+Packaging scripts live in `scripts/`. Shared Linux service and environment
+templates live in `packaging/` (single source of truth). None of the scripts need
 root privileges to *build* a package; outputs go to `dist/` by default (which is
-gitignored). All scripts support `--help` and `--opt=value` syntax.
+gitignored). All scripts support `--help` and `--opt=value` syntax, and use exit
+codes `0` (success), `1` (runtime/build failure), `2` (invalid CLI usage).
 
-| Target | Script | Default artifact | Extra files | Tool requirement |
+| Target | Script | Default artifact | Static files used | Tool requirement |
 |---|---|---|---|---|
 | Docker | `scripts/build-docker.sh` | Image tag `web-search-mcp:<version>` | `scripts/Dockerfile`, `.dockerignore` | `docker` (uses `buildx` if available) |
-| RPM | `scripts/build-rpm.sh` | `dist/web-search-mcp-<ver>-<rel>.<rpmarch>.rpm` | none (unit, spec, config inline) | `rpmbuild` (`rpm-build`), Linux |
-| DEB | `scripts/build-deb.sh` | `dist/web-search-mcp_<ver>-<rev>_<debarch>.deb` | none (control, unit, scripts inline) | `dpkg-deb` (≥ 1.19 for `--root-owner-group`) |
-| tar.xz | `scripts/build-tar-xz.sh` | `dist/web-search-mcp-<ver>-linux-<arch>.tar.xz` | none (unit, env example, `install.sh` inline) | GNU `tar` + `xz` |
+| RPM | `scripts/build-rpm.sh` | `dist/web-search-mcp-<ver>-<rel>.<rpmarch>.rpm` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` | `rpmbuild` (`rpm-build`), Linux |
+| DEB | `scripts/build-deb.sh` | `dist/web-search-mcp_<ver>-<rev>_<debarch>.deb` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` | `dpkg-deb` (≥ 1.19 for `--root-owner-group`) |
+| tar.xz | `scripts/build-tar-xz.sh` | `dist/web-search-mcp-<ver>-linux-<arch>.tar.xz` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` (`install.sh` body generated inline) | GNU `tar` + `xz` |
+
+All scripts set `umask 022` and verify their static input files (`README.md`,
+`LICENSE` and, for Linux packages, the `packaging/` templates) plus required
+packaging tools (`rpmbuild`, `dpkg-deb`, `tar`/`xz`) **before** running `cargo
+build`, so a missing tool or template fails in milliseconds instead of after a
+long compile.
+
+## Canonical `packaging/` templates
+
+- **`packaging/web-search-mcp.service`**: canonical systemd unit and the single
+  place for all shared unit directives (hardening, restart policy, dependencies).
+  It is a **complete, valid unit file with no placeholders** — you can drop it
+  straight into `/etc/systemd/system/` or a package for manual `/usr/local`
+  installs (`ExecStart=/usr/local/bin/web-search-mcp`,
+  `EnvironmentFile=-/etc/web-search-mcp/web-search-mcp.env`). It passes
+  `systemd-analyze verify` directly (given the binary exists).
+- **`packaging/web-search-mcp.env`**: canonical systemd `EnvironmentFile` defaults
+  and commented examples (`WSM_LISTEN=127.0.0.1:8080` active, everything else
+  commented, API-key policy notes). Packages ship it verbatim (or byte-identical
+  copy) to their respective env file paths.
+
+How each format uses them (no heredoc copies inside scripts):
+
+| Format | Unit handling | Env file handling |
+|---|---|---|
+| RPM | `render_unit` (`awk` via `ENVIRON`) replaces only `ExecStart=` and `EnvironmentFile=` lines from the canonical file, preserving all other lines and comments, then asserts line-count equality and exact directive presence. | Byte-identical copy to `/etc/sysconfig/web-search-mcp` (`%config(noreplace)`). |
+| DEB | Same `render_unit` mechanism. | Byte-identical copy to `/etc/default/web-search-mcp` (dpkg conffile). |
+| tar.xz | **Copied verbatim** from canonical file (defaults already match `/usr/local`); `install.sh` inside the archive rewrites `ExecStart=` at install time if `--prefix` is non-default. | Byte-identical copy to `config/web-search-mcp.env.example`; `install.sh` installs it to `/etc/web-search-mcp/web-search-mcp.env` only if absent. |
+
+`render_unit` uses `awk` with `ENVIRON` rather than `sed` so paths containing
+`&`, `|` or `/` are never treated as replacement pattern syntax.
 
 ## Common conventions (`build-rpm.sh`, `build-deb.sh`, `build-tar-xz.sh`)
 
@@ -47,7 +80,8 @@ Before packaging, all three scripts verify with POSIX `od` (no `file` needed):
   paths are relative to the current working directory).
 - `--keep-temp` — keep temporary build/staging directories for debugging and
   print their paths on exit (by default they are removed via an `EXIT` trap).
-- `-h` / `--help` — print usage and exit `0`; unknown flags fail with non-zero exit.
+- `-h` / `--help` — print usage and exit `0`; unknown flags or malformed option
+  values exit `2` (with a `Try '<script> --help'` hint on stderr).
 
 ### Static musl builds (recommended for portable packages)
 
@@ -86,7 +120,10 @@ GCC toolchain or `cargo-zigbuild`).
   - Runtime defaults: `ENV WSM_LISTEN=0.0.0.0:8080` (overrides binary's loopback
     default so container port mapping works) and `RUST_LOG=info`; `EXPOSE 8080`;
     `USER 10001:10001`; `HEALTHCHECK` runs
-    `curl -fsS http://127.0.0.1:8080/healthz`.
+    `curl -fsS "http://127.0.0.1:${WSM_LISTEN##*:}/healthz"` in shell form — the
+    POSIX parameter expansion runs at container runtime so overriding `WSM_LISTEN`
+    with a custom port (e.g. `-e WSM_LISTEN=0.0.0.0:9090`) automatically updates
+    the healthcheck port too.
   - Entrypoint: exec form `ENTRYPOINT ["/usr/local/bin/web-search-mcp"]` with no
     `CMD`, so signals reach PID 1 directly, default transport stays HTTP, and
     appended arguments (`--transport stdio`, etc.) pass straight through.
@@ -268,14 +305,15 @@ with `systemctl daemon-reload && systemctl enable --now web-search-mcp`.
 
 ## Shared systemd unit design
 
-All three Linux package formats ship equivalent hardened units, differing only in
-`ExecStart` binary path and `EnvironmentFile` path:
+All three Linux package formats derive from `packaging/web-search-mcp.service`,
+differing only in `ExecStart` binary path and `EnvironmentFile` path:
 
 | Format | `ExecStart` | `EnvironmentFile` (`-` prefix = optional) |
 |---|---|---|
-| RPM | `/usr/bin/web-search-mcp` | `-/etc/sysconfig/web-search-mcp` |
-| DEB | `/usr/bin/web-search-mcp` | `-/etc/default/web-search-mcp` |
-| tar.xz (`install.sh`) | `<prefix>/bin/web-search-mcp` (rewritten) | `-/etc/web-search-mcp/web-search-mcp.env` |
+| Canonical (`packaging/`) | `/usr/local/bin/web-search-mcp` | `-/etc/web-search-mcp/web-search-mcp.env` |
+| RPM | `/usr/bin/web-search-mcp` (rendered) | `-/etc/sysconfig/web-search-mcp` (rendered) |
+| DEB | `/usr/bin/web-search-mcp` (rendered) | `-/etc/default/web-search-mcp` (rendered) |
+| tar.xz (`install.sh`) | `<prefix>/bin/web-search-mcp` (rewritten if non-default) | `-/etc/web-search-mcp/web-search-mcp.env` |
 
 Common unit directives:
 
@@ -295,3 +333,21 @@ Common unit directives:
   manually without the unit's sandbox. `EnvironmentFile` files use systemd syntax
   (`KEY=value`, `#` comments, **no** `export` prefix); files are read by systemd
   before dropping privileges so root-owned `0644` works fine with `DynamicUser=yes`.
+
+## Continuous integration (`packaging` job in `.github/workflows/ci.yml`)
+
+CI runs a `packaging smoke (linux)` job on `ubuntu-latest` that needs **no Rust
+build** (runs in seconds using a copy of `/usr/bin/true` as a genuine x86_64 Linux
+ELF fixture):
+
+- Checks `bash -n`, LF line endings and `--help` on all `scripts/*.sh`, exit code
+  `2` on unknown flags for the Linux package scripts, and `build-docker.sh
+  --dry-run`.
+- Verifies `packaging/web-search-mcp.service` and every unit produced by packages
+  / `install.sh` using **`systemd-analyze verify`** under an isolated `--root`
+  directory (with stub target files for `sysinit`, `network-online`, `multi-user`,
+  etc. and an executable fixture at the expected `ExecStart` path inside that
+  root).
+- Builds real `.deb` (`dpkg-deb`), `.rpm` (`rpmbuild`, after `apt-get install rpm`)
+  and `.tar.xz` archives and asserts package metadata, file paths and `install.sh`
+  staged installation results.

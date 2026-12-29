@@ -6,12 +6,16 @@
 # The binary is validated as a Linux ELF matching the requested architecture
 # before rpmbuild is invoked.
 set -euo pipefail
+umask 022
 
 PACKAGE="web-search-mcp"
 PROJECT_URL="https://github.com/Hammerklavier-cn/web-search-mcp"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+PROG="$(basename -- "${BASH_SOURCE[0]}")"
+UNIT_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.service"
+ENV_TEMPLATE="$REPO_ROOT/packaging/web-search-mcp.env"
 
 BINARY=""
 TARGET=""
@@ -25,6 +29,12 @@ KEEP_TEMP=0
 die() {
   printf 'error: %s\n' "$*" >&2
   exit 1
+}
+
+die_usage() {
+  printf 'error: %s\n' "$*" >&2
+  printf "Try '%s --help' for more information.\n" "$PROG" >&2
+  exit 2
 }
 
 warn() {
@@ -103,6 +113,9 @@ After installing:
   3. curl http://127.0.0.1:8080/healthz    # returns 'ok'
 
 Build notes:
+  - Run from a repository checkout: systemd unit and environment templates are
+    read from packaging/web-search-mcp.service and packaging/web-search-mcp.env.
+    Exit codes: 0 success, 1 runtime/build error, 2 invalid CLI usage.
   - Without --binary, runs 'cargo build --release --locked' (plus --target /
     --features when given) in the repo root with RUSTC_BOOTSTRAP=1 exported
     (needed by ferritls's core::simd), honoring CARGO_TARGET_DIR.
@@ -117,85 +130,85 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# Parse arguments
+# Parse arguments (usage errors exit 2 via die_usage; runtime errors exit 1)
 # ---------------------------------------------------------------------------
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binary)
-      [ "$#" -ge 2 ] || die "--binary 需要一个参数"
-      [ -n "$2" ] || die "--binary 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--binary requires a value"
+      [ -n "$2" ] || die_usage "--binary requires a non-empty value"
       BINARY="$2"
       shift 2
       ;;
     --binary=*)
       BINARY="${1#*=}"
-      [ -n "$BINARY" ] || die "--binary 不能为空"
+      [ -n "$BINARY" ] || die_usage "--binary requires a non-empty value"
       shift
       ;;
     --target)
-      [ "$#" -ge 2 ] || die "--target 需要一个参数"
-      [ -n "$2" ] || die "--target 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--target requires a value"
+      [ -n "$2" ] || die_usage "--target requires a non-empty value"
       TARGET="$2"
       shift 2
       ;;
     --target=*)
       TARGET="${1#*=}"
-      [ -n "$TARGET" ] || die "--target 不能为空"
+      [ -n "$TARGET" ] || die_usage "--target requires a non-empty value"
       shift
       ;;
     --features)
-      [ "$#" -ge 2 ] || die "--features 需要一个参数"
-      [ -n "$2" ] || die "--features 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--features requires a value"
+      [ -n "$2" ] || die_usage "--features requires a non-empty value"
       FEATURES="$2"
       shift 2
       ;;
     --features=*)
       FEATURES="${1#*=}"
-      [ -n "$FEATURES" ] || die "--features 不能为空"
+      [ -n "$FEATURES" ] || die_usage "--features requires a non-empty value"
       shift
       ;;
     --version)
-      [ "$#" -ge 2 ] || die "--version 需要一个参数"
-      [ -n "$2" ] || die "--version 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--version requires a value"
+      [ -n "$2" ] || die_usage "--version requires a non-empty value"
       VERSION="$2"
       shift 2
       ;;
     --version=*)
       VERSION="${1#*=}"
-      [ -n "$VERSION" ] || die "--version 不能为空"
+      [ -n "$VERSION" ] || die_usage "--version requires a non-empty value"
       shift
       ;;
     --release)
-      [ "$#" -ge 2 ] || die "--release 需要一个参数"
-      [ -n "$2" ] || die "--release 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--release requires a value"
+      [ -n "$2" ] || die_usage "--release requires a non-empty value"
       RELEASE="$2"
       shift 2
       ;;
     --release=*)
       RELEASE="${1#*=}"
-      [ -n "$RELEASE" ] || die "--release 不能为空"
+      [ -n "$RELEASE" ] || die_usage "--release requires a non-empty value"
       shift
       ;;
     --arch)
-      [ "$#" -ge 2 ] || die "--arch 需要一个参数"
-      [ -n "$2" ] || die "--arch 不能为空"
+      [ "$#" -ge 2 ] || die_usage "--arch requires a value"
+      [ -n "$2" ] || die_usage "--arch requires a non-empty value"
       ARCH="$2"
       shift 2
       ;;
     --arch=*)
       ARCH="${1#*=}"
-      [ -n "$ARCH" ] || die "--arch 不能为空"
+      [ -n "$ARCH" ] || die_usage "--arch requires a non-empty value"
       shift
       ;;
     -o|--output-dir)
-      [ "$#" -ge 2 ] || die "$1 需要一个参数"
-      [ -n "$2" ] || die "$1 不能为空"
+      [ "$#" -ge 2 ] || die_usage "$1 requires a value"
+      [ -n "$2" ] || die_usage "$1 requires a non-empty value"
       OUTPUT_DIR="$2"
       shift 2
       ;;
     --output-dir=*|-o=*)
       OUTPUT_DIR="${1#*=}"
-      [ -n "$OUTPUT_DIR" ] || die "$1 不能为空"
+      [ -n "$OUTPUT_DIR" ] || die_usage "$1 requires a non-empty value"
       shift
       ;;
     --keep-temp)
@@ -209,15 +222,15 @@ while [ "$#" -gt 0 ]; do
     --)
       shift
       if [ "$#" -gt 0 ]; then
-        die "不接受位置参数: $1（使用 --help 查看帮助）"
+        die_usage "unexpected positional argument: $1"
       fi
       break
       ;;
     -*)
-      die "未知选项: $1（使用 --help 查看帮助）"
+      die_usage "unknown option: $1"
       ;;
     *)
-      die "不接受位置参数: $1（使用 --help 查看帮助）"
+      die_usage "unexpected positional argument: $1"
       ;;
   esac
 done
@@ -226,7 +239,7 @@ done
 # Version / Release / Arch
 # ---------------------------------------------------------------------------
 if [ -z "$VERSION" ]; then
-  [ -f "$REPO_ROOT/Cargo.toml" ] || die "未找到 $REPO_ROOT/Cargo.toml，无法解析版本号"
+  [ -f "$REPO_ROOT/Cargo.toml" ] || die "Cargo.toml not found at $REPO_ROOT/Cargo.toml; cannot determine version"
   VERSION="$(
     awk '
       {
@@ -249,21 +262,21 @@ if [ -z "$VERSION" ]; then
       }
     ' "$REPO_ROOT/Cargo.toml"
   )"
-  [ -n "$VERSION" ] || die "无法从 $REPO_ROOT/Cargo.toml 的 [package] 段解析 version"
+  [ -n "$VERSION" ] || die "failed to parse [package] version from $REPO_ROOT/Cargo.toml"
 fi
 
 case "$VERSION" in
   *-*)
-    warn "RPM Version 不能包含 '-'，已将版本号 '$VERSION' 中的 '-' 替换为 '_'"
+    warn "RPM Version cannot contain '-'; replacing '-' with '_' in version '$VERSION'"
     VERSION="${VERSION//-/_}"
     ;;
 esac
 if ! [[ "$VERSION" =~ ^[A-Za-z0-9._+]+$ ]]; then
-  die "非法版本号: $VERSION（RPM Version 仅允许字母、数字、'.'、'_'、'+'，不能含空白或其它字符）"
+  die_usage "invalid version '$VERSION' (RPM Version allows only letters, digits, '.', '_' and '+')"
 fi
 
 if ! [[ "$RELEASE" =~ ^[A-Za-z0-9.]+$ ]]; then
-  die "非法 --release: $RELEASE（仅允许 [A-Za-z0-9.]）"
+  die_usage "invalid --release '$RELEASE' (allowed characters: [A-Za-z0-9.])"
 fi
 
 normalize_arch() {
@@ -282,7 +295,7 @@ normalize_arch() {
 
 RPMARCH=""
 if [ -n "$ARCH" ]; then
-  RPMARCH="$(normalize_arch "$ARCH")" || die "不支持的 --arch: $ARCH（支持: x86_64/amd64、aarch64/arm64）"
+  RPMARCH="$(normalize_arch "$ARCH")" || die_usage "unsupported --arch: $ARCH (supported: x86_64/amd64, aarch64/arm64)"
 elif [ -n "$TARGET" ]; then
   case "$TARGET" in
     x86_64-*)
@@ -292,12 +305,20 @@ elif [ -n "$TARGET" ]; then
       RPMARCH="aarch64"
       ;;
     *)
-      die "无法从 --target '$TARGET' 推断目标架构，请显式传入 --arch x86_64|aarch64"
+      die_usage "cannot infer architecture from --target '$TARGET'; pass --arch x86_64 or --arch aarch64 explicitly"
       ;;
   esac
 else
   RPMARCH="x86_64"
 fi
+
+# ---------------------------------------------------------------------------
+# Preflight: static inputs and build tools (checked BEFORE any cargo build)
+# ---------------------------------------------------------------------------
+for f in "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$UNIT_TEMPLATE" "$ENV_TEMPLATE"; do
+  [ -f "$f" ] || die "required file not found: $f"
+done
+command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild not found (install 'rpm-build' on RHEL/Fedora/openSUSE, or 'rpm' on Debian/Ubuntu)"
 
 # ---------------------------------------------------------------------------
 # Temporary directory cleanup
@@ -307,7 +328,7 @@ cleanup() {
   local rc=$?
   trap - EXIT
   if [ "$KEEP_TEMP" -eq 1 ] && [ -n "$WORK_DIR" ]; then
-    printf '==> 已保留临时构建目录: %s\n' "$WORK_DIR" >&2
+    printf '==> Kept temporary build directory: %s\n' "$WORK_DIR" >&2
   elif [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
     rm -rf -- "$WORK_DIR"
   fi
@@ -319,8 +340,8 @@ trap cleanup EXIT
 # Obtain the binary (prebuilt or via cargo)
 # ---------------------------------------------------------------------------
 if [ -n "$BINARY" ]; then
-  [ -f "$BINARY" ] || die "--binary 指定的文件不存在或不是普通文件: $BINARY"
-  [ -r "$BINARY" ] || die "--binary 指定的文件不可读: $BINARY"
+  [ -f "$BINARY" ] || die "--binary does not exist or is not a regular file: $BINARY"
+  [ -r "$BINARY" ] || die "--binary is not readable: $BINARY"
   BIN="$(cd -- "$(dirname -- "$BINARY")" && pwd -P)/$(basename -- "$BINARY")"
 else
   host_os="$(uname -s)"
@@ -329,12 +350,12 @@ else
       *linux*)
         ;;
       *)
-        die "当前主机不是 Linux（uname -s = $host_os），直接 cargo build 会产出非 Linux 二进制；请在 Linux 上运行，或传入 --binary <Linux ELF>，或显式指定 --target x86_64-unknown-linux-musl"
+        die "host is not Linux (uname -s = $host_os); a plain cargo build would produce a non-Linux binary. Run on Linux, pass --binary <Linux ELF>, or specify --target x86_64-unknown-linux-musl"
         ;;
     esac
   fi
 
-  command -v cargo >/dev/null 2>&1 || die "未找到 cargo，无法从源码构建；请安装 Rust 工具链或使用 --binary <Linux ELF>"
+  command -v cargo >/dev/null 2>&1 || die "cargo not found in PATH; install Rust or pass --binary <Linux ELF>"
 
   cargo_args=(build --release --locked)
   if [ -n "$TARGET" ]; then
@@ -344,10 +365,10 @@ else
     cargo_args+=(--features "$FEATURES")
   fi
 
-  info "构建源码: (cd $REPO_ROOT && RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP:-1} cargo ${cargo_args[*]})"
+  info "Building from source: (cd $REPO_ROOT && RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP:-1} cargo ${cargo_args[*]})"
   (
     cd -- "$REPO_ROOT" && RUSTC_BOOTSTRAP="${RUSTC_BOOTSTRAP:-1}" cargo "${cargo_args[@]}"
-  ) || die "cargo build 失败"
+  ) || die "cargo build failed"
 
   target_dir="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
   case "$target_dir" in
@@ -362,7 +383,7 @@ else
   else
     BIN="$target_dir/release/$PACKAGE"
   fi
-  [ -f "$BIN" ] || die "cargo build 完成但未找到二进制文件: $BIN"
+  [ -f "$BIN" ] || die "cargo build succeeded but expected binary was not found: $BIN"
 fi
 
 # ---------------------------------------------------------------------------
@@ -373,11 +394,11 @@ validate_elf() {
   local requested_arch="$2"
   local magic b0 b1 machine expected
 
-  [ -f "$bin" ] || die "二进制不存在或不是普通文件: $bin"
+  [ -f "$bin" ] || die "binary not found or not a regular file: $bin"
 
   magic="$(od -An -tx1 -N4 -- "$bin" | tr -d ' \n')"
   if [ "$magic" != "7f454c46" ]; then
-    die "不是 Linux ELF 二进制（期望 ELF 魔数 7f454c46，实际为 '${magic:-<空>}'）: $bin"
+    die "not a Linux ELF binary (expected magic 7f454c46, got '${magic:-<empty>}'): $bin"
   fi
 
   # e_machine: 2-byte little-endian field at offset 18.
@@ -385,7 +406,7 @@ validate_elf() {
   b0="${1:-}"
   b1="${2:-}"
   if [ -z "$b0" ] || [ -z "$b1" ]; then
-    die "无法读取 ELF e_machine 字段（文件过短）: $bin"
+    die "cannot read ELF e_machine field (file too short): $bin"
   fi
   machine=$(( b0 + b1 * 256 ))
 
@@ -397,26 +418,21 @@ validate_elf() {
       expected=183
       ;;
     *)
-      die "内部错误: 未知目标架构 $requested_arch"
+      die "internal error: unknown target architecture $requested_arch"
       ;;
   esac
 
   if [ "$machine" -ne "$expected" ]; then
-    die "ELF 架构与目标架构不符：--arch $requested_arch 需要 e_machine=$expected，但二进制 e_machine=$machine: $bin"
+    die "ELF architecture mismatch: --arch $requested_arch expects e_machine=$expected, but binary has e_machine=$machine: $bin"
   fi
 }
 
 validate_elf "$BIN" "$RPMARCH"
 
 # ---------------------------------------------------------------------------
-# Require rpmbuild only after argument/binary validation
-# ---------------------------------------------------------------------------
-command -v rpmbuild >/dev/null 2>&1 || die "未找到 rpmbuild（RHEL/Fedora 安装 rpm-build，openSUSE 安装 rpm-build）"
-
-# ---------------------------------------------------------------------------
 # Private rpmbuild topdir + payload staging
 # ---------------------------------------------------------------------------
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/web-search-mcp-rpm.XXXXXX")" || die "无法创建临时目录"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/web-search-mcp-rpm.XXXXXX")" || die "failed to create temporary directory"
 TOPDIR="$WORK_DIR/rpmbuild"
 PAYLOAD_DIR="$WORK_DIR/payload"
 mkdir -p -- \
@@ -428,70 +444,32 @@ mkdir -p -- \
   "$TOPDIR/BUILDROOT" \
   "$PAYLOAD_DIR"
 
-[ -f "$REPO_ROOT/README.md" ] || die "未找到 $REPO_ROOT/README.md"
-[ -f "$REPO_ROOT/LICENSE" ] || die "未找到 $REPO_ROOT/LICENSE"
-
 install -m 0755 -- "$BIN" "$PAYLOAD_DIR/$PACKAGE"
 install -m 0644 -- "$REPO_ROOT/README.md" "$PAYLOAD_DIR/README.md"
 install -m 0644 -- "$REPO_ROOT/LICENSE" "$PAYLOAD_DIR/LICENSE"
 
-# systemd unit: HTTP mode, no CLI flags so EnvironmentFile's WSM_* values apply.
-cat > "$PAYLOAD_DIR/web-search-mcp.service" <<'EOF'
-[Unit]
-Description=web-search-mcp MCP server (HTTP)
-Documentation=https://github.com/Hammerklavier-cn/web-search-mcp
-After=network-online.target
-Wants=network-online.target
+# Render unit from canonical packaging/web-search-mcp.service: keep shared
+# directives/hardening, override only ExecStart= and EnvironmentFile=.
+render_unit() {
+  local src="$1" dst="$2" exec_start="$3" env_file="$4"
+  UNIT_EXEC_START="$exec_start" UNIT_ENV_FILE="$env_file" awk '
+    BEGIN { es = ENVIRON["UNIT_EXEC_START"]; ef = ENVIRON["UNIT_ENV_FILE"] }
+    /^ExecStart=/       { print "ExecStart=" es; next }
+    /^EnvironmentFile=/ { print "EnvironmentFile=" ef; next }
+    { print }
+  ' "$src" > "$dst" || die "failed to render unit from $src"
+  chmod 0644 -- "$dst"
+  [ "$(wc -l < "$src")" -eq "$(wc -l < "$dst")" ] || die "unit render line count mismatch"
+  [ "$(grep -c '^ExecStart=' "$dst")" -eq 1 ] || die "rendered unit must contain exactly one ExecStart="
+  grep -Fxq -- "ExecStart=$exec_start" "$dst" || die "rendered unit missing expected ExecStart"
+  grep -Fxq -- "EnvironmentFile=$env_file" "$dst" || die "rendered unit missing expected EnvironmentFile"
+}
 
-[Service]
-Type=simple
-ExecStart=/usr/bin/web-search-mcp
-EnvironmentFile=-/etc/sysconfig/web-search-mcp
-Restart=on-failure
-RestartSec=2s
-DynamicUser=yes
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+render_unit "$UNIT_TEMPLATE" "$PAYLOAD_DIR/web-search-mcp.service" \
+  "/usr/bin/web-search-mcp" "-/etc/sysconfig/web-search-mcp"
 
-[Install]
-WantedBy=multi-user.target
-EOF
-chmod 0644 -- "$PAYLOAD_DIR/web-search-mcp.service"
-
-# /etc/sysconfig/web-search-mcp: systemd EnvironmentFile syntax (KEY=value, no export).
-cat > "$PAYLOAD_DIR/web-search-mcp.env" <<'EOF'
-# Configuration for web-search-mcp.
-# This file uses systemd EnvironmentFile syntax: KEY=value (no `export`).
-#
-# The packaged service runs in HTTP mode (multi-tenant). DeepSeek/Brave API
-# keys are supplied by each client on every request in the
-# "Authorization: Bearer <key>" header, so no API key is stored here.
-# (DEEPSEEK_API_KEY / BRAVE_API_KEY are only used by `--transport stdio`.)
-#
-# Listen address. Defaults to loopback only; use 0.0.0.0:8080 (or a specific
-# address) to accept remote connections. Ports below 1024 (e.g. 80/443) need
-# extra privileges/capabilities, or put a reverse proxy in front.
-WSM_LISTEN=127.0.0.1:8080
-#
-# Extra allowed Host header values, comma-separated. Loopback is always allowed.
-# Set this when exposing the server under a public hostname / reverse proxy.
-# WSM_ALLOWED_HOSTS=mcp.example.com
-#
-# Optional result cache (disabled by default).
-# WSM_CACHE_ENABLED=true
-# WSM_CACHE_TTL_SECS=300
-#
-# Log filter (e.g. info, debug, web_search_mcp=debug).
-# RUST_LOG=info
-EOF
-chmod 0644 -- "$PAYLOAD_DIR/web-search-mcp.env"
+# Environment defaults (systemd EnvironmentFile syntax), from canonical template.
+install -m 0644 -- "$ENV_TEMPLATE" "$PAYLOAD_DIR/web-search-mcp.env"
 
 # ---------------------------------------------------------------------------
 # Generate the spec file (no placeholders: values are expanded here)
@@ -572,7 +550,7 @@ EOF
 # ---------------------------------------------------------------------------
 # Build RPM in the private topdir
 # ---------------------------------------------------------------------------
-info "构建 RPM: $PACKAGE-$VERSION-$RELEASE.$RPMARCH"
+info "Building RPM: $PACKAGE-$VERSION-$RELEASE.$RPMARCH"
 rpmbuild -bb \
   --define "_topdir $TOPDIR" \
   --define "_payload_dir $PAYLOAD_DIR" \
@@ -599,7 +577,7 @@ if [ -d "$RPM_DIR" ]; then
     done
   fi
 fi
-[ -n "$built_rpm" ] || die "rpmbuild 结束但未在 $RPM_DIR 下找到生成的 .rpm 文件"
+[ -n "$built_rpm" ] || die "rpmbuild finished but no .rpm found under $RPM_DIR"
 
 # ---------------------------------------------------------------------------
 # Copy final RPM to the output directory
@@ -607,10 +585,10 @@ fi
 if [ -z "$OUTPUT_DIR" ]; then
   OUTPUT_DIR="$REPO_ROOT/dist"
 fi
-mkdir -p -- "$OUTPUT_DIR" || die "无法创建输出目录: $OUTPUT_DIR"
+mkdir -p -- "$OUTPUT_DIR" || die "cannot create output directory: $OUTPUT_DIR"
 OUTPUT_DIR="$(cd -- "$OUTPUT_DIR" && pwd -P)"
 OUT_NAME="$PACKAGE-$VERSION-$RELEASE.$RPMARCH.rpm"
 DEST="$OUTPUT_DIR/$OUT_NAME"
-cp -f -- "$built_rpm" "$DEST" || die "无法复制 RPM 到 $DEST"
-[ -s "$DEST" ] || die "生成的 RPM 为空: $DEST"
-info "RPM 已生成: $DEST"
+cp -f -- "$built_rpm" "$DEST" || die "failed to copy RPM to $DEST"
+[ -s "$DEST" ] || die "generated RPM is empty: $DEST"
+info "Built RPM: $DEST"

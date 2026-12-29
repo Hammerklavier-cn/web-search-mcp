@@ -134,10 +134,11 @@ tests/
 ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
 ├── e2e_http.rs, e2e_brave.rs, e2e_stdio.rs               # real MCP client (rmcp) end-to-end tests
 └── tls_smoke.rs       # #[ignore]d live network smoke test (requires internet access)
-scripts/               # build-docker.sh, Dockerfile, build-rpm.sh, build-deb.sh, build-tar-xz.sh (see docs/packaging.md)
+scripts/               # build-docker.sh, Dockerfile, build-rpm.sh, build-deb.sh, build-tar-xz.sh
+packaging/             # canonical systemd templates: web-search-mcp.service + web-search-mcp.env
 .cargo/config.toml     # sets RUSTC_BOOTSTRAP = "1"
 deny.toml              # cargo-deny bans/licenses/advisories/sources policy
-.github/workflows/ci.yml  # jobs: fmt, check, clippy, test (ubuntu+windows), deny
+.github/workflows/ci.yml  # jobs: fmt, check, clippy, test (ubuntu+windows), packaging smoke, deny
 ```
 
 ### Tool handler pattern (follow for new tools/providers)
@@ -270,14 +271,34 @@ Gotchas learned on this repo — don't rediscover them the hard way:
 
 ### Packaging notes for maintainers
 
-- Packaging scripts must stay self-contained under `scripts/` and avoid editing
-  shared root files when extended. Default output dir is `dist/` (gitignored).
-- Keep LF line endings in `scripts/*.sh` and `Dockerfile`; keep executable bit
-  (`chmod +x`) on shell scripts — on Windows (`core.fileMode=false`), after
-  staging run `git update-index --chmod=+x scripts/<script>.sh` so git records
-  mode `100755`.
-- On Windows hosts, scripts that build from source without `--target` refuse to
-  run so Windows `.exe` files never get packaged as Linux binaries.
+- Packaging scripts live under `scripts/`; **systemd unit and environment
+  templates live in `packaging/`** (`web-search-mcp.service` and
+  `web-search-mcp.env`) and are the **single source of truth** — do NOT re-inline
+  unit/env heredocs into build scripts. Change shared hardening directives only in
+  `packaging/web-search-mcp.service` and env defaults/comments only in
+  `packaging/web-search-mcp.env`.
+  - The canonical unit must stay directly valid (no `@PLACEHOLDER@` tokens) and
+    default to manual `/usr/local` paths.
+  - RPM/DEB build scripts render it via `render_unit` (rewriting only `ExecStart=`
+    and `EnvironmentFile=` with `awk` + `ENVIRON`) and ship the canonical env file
+    verbatim; tar.xz copies both verbatim. If you change the directive lines the
+    scripts expect (`^ExecStart=`, `^EnvironmentFile=` — each must appear exactly
+    once as a non-comment line), update `render_unit` and its sanity checks too.
+- Packaging script conventions: default output dir `dist/` (gitignored);
+  `umask 022`; check static input files and build tools **before** invoking
+  `cargo build`; exit codes `0` success, `1` runtime/build failure, `2` CLI usage
+  error; LF line endings; ELF magic + `e_machine` check before packaging (Windows
+  `.exe` and wrong-arch binaries are rejected, and on Windows hosts source builds
+  without a Linux `--target` refuse to run).
+- Keep executable bit (`chmod +x`) on shell scripts in git — on Windows
+  (`core.fileMode=false`), after staging run `git update-index --chmod=+x
+  scripts/<script>.sh` so git records mode `100755`.
+- CI has a `packaging smoke (linux)` job (`ubuntu-latest`) that runs real `dpkg-deb`,
+  `rpmbuild` and `tar` builds using `/usr/bin/true` copied as an ELF fixture (no
+  Rust compile) and `systemd-analyze verify --root=...` with stub target files on
+  the canonical and packaged units. Run that job's exact shell block locally (in
+  WSL `/tmp`, with `dpkg-deb` and a non-root `rpmbuild` wrapper) after changing
+  packaging scripts or `packaging/` files, and keep `docs/packaging.md` in sync.
 
 ## Local development machine quirks (this Windows environment)
 

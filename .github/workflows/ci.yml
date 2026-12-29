@@ -56,6 +56,90 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-features
 
+  packaging:
+    name: packaging smoke (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm xz-utils
+      - name: Build and inspect .deb, .rpm and .tar.xz
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            if grep -q $'\r' "$f"; then echo "CRLF line endings in $f" >&2; exit 1; fi
+            "$f" --help >/dev/null
+          done
+          scripts/build-docker.sh --dry-run >/dev/null
+          for f in scripts/build-rpm.sh scripts/build-deb.sh scripts/build-tar-xz.sh; do
+            rc=0
+            "$f" --unknown-option >/dev/null 2>&1 || rc=$?
+            if [[ "$rc" -ne 2 ]]; then
+              echo "$f: expected exit 2 on unknown option, got $rc" >&2
+              exit 1
+            fi
+          done
+
+          # Real Linux x86_64 ELF fixture (no Rust build needed for packaging smoke)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "$WORK"' EXIT
+          cp -L /usr/bin/true "$WORK/web-search-mcp"
+          chmod 0755 "$WORK/web-search-mcp"
+
+          verify_unit() {
+            local unit=$1 bin_in_root=$2
+            local r="$WORK/sd-root"
+            rm -rf "$r"
+            mkdir -p "$r/etc/systemd/system" "$(dirname "$r$bin_in_root")"
+            cp -L /usr/bin/true "$r$bin_in_root"
+            chmod 0755 "$r$bin_in_root"
+            for t in sysinit basic network-online multi-user shutdown sockets timers paths slices; do
+              printf '[Unit]\nDescription=stub %s\n' "$t" > "$r/etc/systemd/system/$t.target"
+            done
+            cp "$unit" "$r/etc/systemd/system/web-search-mcp.service"
+            chmod 0644 "$r/etc/systemd/system/web-search-mcp.service"
+            systemd-analyze verify --root="$r" web-search-mcp.service
+          }
+
+          # Standalone canonical unit is directly valid
+          verify_unit packaging/web-search-mcp.service /usr/local/bin/web-search-mcp
+
+          # DEB
+          scripts/build-deb.sh --binary "$WORK/web-search-mcp" -o "$WORK/deb"
+          DEB=$(ls "$WORK/deb"/web-search-mcp_*_amd64.deb)
+          dpkg-deb -f "$DEB" Package Architecture | grep -q 'web-search-mcp'
+          dpkg-deb -x "$DEB" "$WORK/deb-root"
+          test -x "$WORK/deb-root/usr/bin/web-search-mcp"
+          verify_unit "$WORK/deb-root/lib/systemd/system/web-search-mcp.service" /usr/bin/web-search-mcp
+
+          # RPM
+          scripts/build-rpm.sh --binary "$WORK/web-search-mcp" -o "$WORK/rpm"
+          RPMF=$(ls "$WORK/rpm"/web-search-mcp-*-*.x86_64.rpm)
+          test "$(rpm -qp --qf '%{NAME} %{ARCH}\n' "$RPMF")" = "web-search-mcp x86_64"
+          rpm -qpl "$RPMF" | grep -qx '/etc/sysconfig/web-search-mcp'
+          rpm -qpl "$RPMF" | grep -qx '/usr/lib/systemd/system/web-search-mcp.service'
+          mkdir -p "$WORK/rpm-root"
+          rpm2cpio "$RPMF" | (cd "$WORK/rpm-root" && cpio -idm --quiet)
+          verify_unit "$WORK/rpm-root/usr/lib/systemd/system/web-search-mcp.service" /usr/bin/web-search-mcp
+
+          # tar.xz + bundled install.sh
+          scripts/build-tar-xz.sh --binary "$WORK/web-search-mcp" -o "$WORK/tar"
+          TXZ=$(ls "$WORK/tar"/web-search-mcp-*-linux-x86_64.tar.xz)
+          xz -t "$TXZ"
+          mkdir -p "$WORK/txz-x"
+          tar -xJf "$TXZ" -C "$WORK/txz-x"
+          TOP=$(ls "$WORK/txz-x")
+          test -x "$WORK/txz-x/$TOP/bin/web-search-mcp"
+          test -x "$WORK/txz-x/$TOP/install.sh"
+          bash -n "$WORK/txz-x/$TOP/install.sh"
+          DESTDIR="$WORK/stage-root" bash "$WORK/txz-x/$TOP/install.sh" >/dev/null
+          test -x "$WORK/stage-root/usr/local/bin/web-search-mcp"
+          verify_unit "$WORK/stage-root/etc/systemd/system/web-search-mcp.service" /usr/local/bin/web-search-mcp
+          echo "All packaging smoke checks passed."
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
