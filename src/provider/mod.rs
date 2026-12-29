@@ -230,10 +230,10 @@ fn validate_text(field: &str, value: &str) -> Result<(), Error> {
 }
 
 fn validate_count(count: Option<u32>) -> Result<(), Error> {
-    if let Some(c) = count {
-        if !(1..=50).contains(&c) {
-            return Err(Error::InvalidParam("count must be between 1 and 50".into()));
-        }
+    if let Some(c) = count
+        && !(1..=50).contains(&c)
+    {
+        return Err(Error::InvalidParam("count must be between 1 and 50".into()));
     }
     Ok(())
 }

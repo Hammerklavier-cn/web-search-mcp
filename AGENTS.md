@@ -11,7 +11,7 @@ For user-facing usage see [README.md](README.md) and [docs/](docs/):
 - Name: `web-search-mcp` (Rust binary + library crate). License: `AGPL-3.0-only`.
   `Cargo.toml` currently has `publish = false` (repo intended for crates.io/GitHub
   `Hammerklavier-cn/web-search-mcp` later).
-- Rust edition 2021, `rust-version = "1.88"`. Toolchain file pins `stable` with
+- Rust edition 2024, `rust-version = "1.88"`. Toolchain file pins `stable` with
   `rustfmt` + `clippy`. Verified locally on Rust 1.100 (`x86_64-pc-windows-gnu`)
   and CI on Ubuntu + Windows `stable`.
 - Goal: high-performance MCP server for web search & fetch, multi-tenant HTTP

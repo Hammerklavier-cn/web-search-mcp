@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use rand::Rng;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use tracing::{debug, warn};
 
 use crate::credentials::ApiKey;

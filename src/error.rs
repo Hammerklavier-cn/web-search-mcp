@@ -25,7 +25,9 @@ pub enum Error {
     InvalidParam(String),
 
     /// No API key available for this request.
-    #[error("missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY / BRAVE_API_KEY (stdio)")]
+    #[error(
+        "missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY / BRAVE_API_KEY (stdio)"
+    )]
     MissingCredentials,
 
     /// Upstream returned a non-2xx HTTP status.

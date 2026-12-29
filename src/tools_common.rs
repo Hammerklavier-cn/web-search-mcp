@@ -1,9 +1,9 @@
 //! Shared helpers for provider MCP tool handlers (feature-independent so any
 //! provider's tools can use them, e.g. `/brave` without `deepseek` enabled).
 
+use rmcp::RoleServer;
 use rmcp::model::{CallToolResult, ErrorData};
 use rmcp::service::RequestContext;
-use rmcp::RoleServer;
 
 use crate::credentials::ApiKey;
 use crate::error::Error;
@@ -15,12 +15,11 @@ pub(crate) fn resolve_key(
     static_key: &Option<ApiKey>,
     ctx: &RequestContext<RoleServer>,
 ) -> Result<ApiKey, Error> {
-    if let Some(parts) = ctx.extensions.get::<http::request::Parts>() {
-        if let Some(value) = parts.headers.get(http::header::AUTHORIZATION) {
-            if let Some(key) = ApiKey::from_bearer_header(value.to_str().unwrap_or("")) {
-                return Ok(key);
-            }
-        }
+    if let Some(parts) = ctx.extensions.get::<http::request::Parts>()
+        && let Some(value) = parts.headers.get(http::header::AUTHORIZATION)
+        && let Some(key) = ApiKey::from_bearer_header(value.to_str().unwrap_or(""))
+    {
+        return Ok(key);
     }
     static_key.clone().ok_or(Error::MissingCredentials)
 }

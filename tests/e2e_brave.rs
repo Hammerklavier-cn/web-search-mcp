@@ -71,10 +71,12 @@ async fn brave_missing_key_is_protocol_error_and_bad_count_rejected() {
     let (addr, server) = common::spawn_http_server(ctx).await;
 
     let no_key = common::mcp_client(&format!("http://{addr}/brave"), None).await;
-    assert!(no_key
-        .call_tool(call("web_search", json!({"query": "x"})))
-        .await
-        .is_err());
+    assert!(
+        no_key
+            .call_tool(call("web_search", json!({"query": "x"})))
+            .await
+            .is_err()
+    );
     no_key.cancel().await.unwrap();
 
     let with_key =

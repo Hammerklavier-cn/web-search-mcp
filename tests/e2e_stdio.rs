@@ -3,9 +3,9 @@
 
 mod common;
 
+use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
-use rmcp::ServiceExt;
 use serde_json::json;
 use tokio::process::Command;
 use wiremock::matchers::{header, method, path};

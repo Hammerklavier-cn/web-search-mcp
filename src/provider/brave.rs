@@ -164,17 +164,17 @@ pub fn validate_request(req: &SearchRequest) -> Result<(), Error> {
             "query must contain at most 75 words".into(),
         ));
     }
-    if let Some(c) = req.count {
-        if !(1..=20).contains(&c) {
-            return Err(Error::InvalidParam(
-                "count must be between 1 and 20 for Brave".into(),
-            ));
-        }
+    if let Some(c) = req.count
+        && !(1..=20).contains(&c)
+    {
+        return Err(Error::InvalidParam(
+            "count must be between 1 and 20 for Brave".into(),
+        ));
     }
-    if let Some(o) = req.offset {
-        if !(0..=9).contains(&o) {
-            return Err(Error::InvalidParam("offset must be between 0 and 9".into()));
-        }
+    if let Some(o) = req.offset
+        && !(0..=9).contains(&o)
+    {
+        return Err(Error::InvalidParam("offset must be between 0 and 9".into()));
     }
     if let Some(country) = &req.country {
         let valid = country.eq_ignore_ascii_case("all")
@@ -193,12 +193,12 @@ pub fn validate_request(req: &SearchRequest) -> Result<(), Error> {
             ));
         }
     }
-    if let Some(safe) = &req.safesearch {
-        if !matches!(safe.as_str(), "off" | "moderate" | "strict") {
-            return Err(Error::InvalidParam(
-                "safesearch must be one of off, moderate, strict".into(),
-            ));
-        }
+    if let Some(safe) = &req.safesearch
+        && !matches!(safe.as_str(), "off" | "moderate" | "strict")
+    {
+        return Err(Error::InvalidParam(
+            "safesearch must be one of off, moderate, strict".into(),
+        ));
     }
     if let Some(freshness) = &req.freshness {
         let valid = matches!(freshness.as_str(), "pd" | "pw" | "pm" | "py")

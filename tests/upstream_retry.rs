@@ -5,7 +5,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::error::Error;
 use web_search_mcp::upstream::{UpstreamClient, UpstreamConfig};

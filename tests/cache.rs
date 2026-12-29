@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Duration;
 
-use web_search_mcp::cache::{params_fingerprint, Cache, CacheConfig, CachedResponse};
+use web_search_mcp::cache::{Cache, CacheConfig, CachedResponse, params_fingerprint};
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::provider::SearchResponse;
 

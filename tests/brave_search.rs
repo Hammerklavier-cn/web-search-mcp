@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::error::Error;
-use web_search_mcp::provider::brave::{validate_request, BraveProvider};
+use web_search_mcp::provider::brave::{BraveProvider, validate_request};
 use web_search_mcp::provider::{SearchProvider, SearchRequest};
 use web_search_mcp::upstream::{UpstreamClient, UpstreamConfig};
 use wiremock::matchers::{header, method, path, query_param};

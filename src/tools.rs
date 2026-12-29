@@ -26,11 +26,11 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ErrorData, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
-use rmcp::{tool, tool_handler, tool_router, RoleServer, ServerHandler};
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::cache::{params_fingerprint, should_use_cache, CachedResponse};
+use crate::cache::{CachedResponse, params_fingerprint, should_use_cache};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
 use crate::provider::{
@@ -163,12 +163,11 @@ impl DeepSeekTools {
         }
         let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
         let fp = params_fingerprint(&req);
-        if use_cache {
-            if let Some(CachedResponse::Search(resp)) =
+        if use_cache
+            && let Some(CachedResponse::Search(resp)) =
                 self.ctx.cache.get("deepseek", &key, &fp).await
-            {
-                return to_structured(&resp);
-            }
+        {
+            return to_structured(&resp);
         }
         let resp = match self.ctx.deepseek.search(&key, &req).await {
             Ok(resp) => resp,
@@ -228,12 +227,11 @@ impl DeepSeekTools {
         }
         let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
         let fp = params_fingerprint(&req);
-        if use_cache {
-            if let Some(CachedResponse::Image(resp)) =
+        if use_cache
+            && let Some(CachedResponse::Image(resp)) =
                 self.ctx.cache.get("deepseek", &key, &fp).await
-            {
-                return to_structured(&resp);
-            }
+        {
+            return to_structured(&resp);
         }
         let resp = match self.ctx.deepseek.image_search(&key, &req).await {
             Ok(resp) => resp,
@@ -272,12 +270,11 @@ impl DeepSeekTools {
         }
         let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
         let fp = params_fingerprint(&req);
-        if use_cache {
-            if let Some(CachedResponse::Fetch(resp)) =
+        if use_cache
+            && let Some(CachedResponse::Fetch(resp)) =
                 self.ctx.cache.get("deepseek", &key, &fp).await
-            {
-                return to_structured(&resp);
-            }
+        {
+            return to_structured(&resp);
         }
         let resp = match self.ctx.deepseek.fetch(&key, &req).await {
             Ok(resp) => resp,

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use clap::Parser;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use web_search_mcp::config::{AppConfig, Cli};
 use web_search_mcp::context::AppContext;
 use web_search_mcp::credentials::ApiKey;
@@ -146,9 +146,9 @@ pub async fn mcp_client(
     uri: &str,
     key: Option<&str>,
 ) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
-    use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-    use rmcp::transport::StreamableHttpClientTransport;
     use rmcp::ServiceExt;
+    use rmcp::transport::StreamableHttpClientTransport;
+    use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 
     let _ = web_search_mcp::tls::install();
     let mut config = StreamableHttpClientTransportConfig::with_uri(uri);
