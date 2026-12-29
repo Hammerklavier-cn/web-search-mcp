@@ -1,0 +1,29 @@
+# Docker build context exclusions (context = repository root).
+# Keep .cargo/ (config.toml sets RUSTC_BOOTSTRAP), src/, Cargo.toml, Cargo.lock,
+# README.md and LICENSE in the context.
+
+.git
+.gitignore
+.github
+
+# Build outputs / packaging artifacts
+target
+dist
+debug
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+
+# Not needed to build the release binary
+tests
+deny.toml
+rust-toolchain.toml
+
+# Editor / OS noise
+.idea
+.vscode
+*.swp
+*~
+.DS_Store
+Thumbs.db
+node_modules

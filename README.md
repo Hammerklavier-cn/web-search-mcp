@@ -61,6 +61,83 @@ Brave's Search plan capacity is 50 req/s; `X-RateLimit-Limit` reports your plan)
 `--request-timeout-secs`, `--max-retries`, `--allowed-host` (`WSM_ALLOWED_HOSTS`),
 `DEEPSEEK_BASE_URL` / `BRAVE_BASE_URL` (override for tests/proxies). See `--help`.
 
+## Packaging
+
+Self-contained packaging scripts live in `scripts/`. They run without root and
+default to writing artifacts into `dist/` (gitignored), overridable with
+`-o`/`--output-dir`.
+
+| Target | Script / file | Artifact | Build dependency |
+|---|---|---|---|
+| Docker image | `scripts/build-docker.sh` (`scripts/Dockerfile`) | `web-search-mcp:<version>` tag | `docker` (uses `buildx` when available) |
+| RPM | `scripts/build-rpm.sh` | `web-search-mcp-<ver>-<rel>.<arch>.rpm` | `rpmbuild` (`rpm-build`), Linux |
+| DEB | `scripts/build-deb.sh` | `web-search-mcp_<ver>-<rev>_<arch>.deb` | `dpkg-deb`, Linux |
+| tar.xz | `scripts/build-tar-xz.sh` | `web-search-mcp-<ver>-linux-<arch>.tar.xz` | GNU `tar` + `xz` (Linux or MSYS2) |
+
+Shared options across `build-rpm.sh`, `build-deb.sh` and `build-tar-xz.sh`
+(all support `--help` and `--opt=value`):
+- `--binary <path>`: package an already-built Linux ELF binary (skips cargo).
+- `--target <triple>` / `--features <list>`: source-build options for
+  `cargo build --release --locked` (run from the repo root; non-Linux hosts must
+  pass a Linux `--target` or use `--binary`).
+- `--version <ver>` (default from `Cargo.toml`), `--arch` (`x86_64`/`amd64` or
+  `aarch64`/`arm64`, normalized per format; inferred from `--target` or `x86_64`).
+
+Packaging scripts verify ELF magic and `e_machine` before packaging so a Windows
+`.exe` or wrong-arch binary is rejected. Because TLS is pure Rust with embedded
+`webpki-roots` CA certificates and all compression codecs are pure Rust, a
+`musl` target produces a fully static binary that runs on any Linux distribution:
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+scripts/build-tar-xz.sh --target x86_64-unknown-linux-musl
+scripts/build-deb.sh --target x86_64-unknown-linux-musl   # static binary -> no Depends line
+scripts/build-rpm.sh --target x86_64-unknown-linux-musl
+scripts/build-docker.sh --tag web-search-mcp:dev
+# Direct Dockerfile usage (context must be repo root):
+docker build -f scripts/Dockerfile -t web-search-mcp:0.1.0 .
+```
+
+Per-format installation notes:
+
+- **Docker** (`scripts/Dockerfile`): multi-stage `rust:1-bookworm` →
+  `debian:bookworm-slim`, runs as non-root UID/GID 10001, `ENTRYPOINT` is
+  `/usr/local/bin/web-search-mcp`. Defaults to `WSM_LISTEN=0.0.0.0:8080` (so the
+  container port is reachable) and `HEALTHCHECK` on `/healthz`. No API keys in
+  the image. `docker run --rm -p 8080:8080 web-search-mcp:0.1.0`; for stdio:
+  `docker run --rm -i -e DEEPSEEK_API_KEY web-search-mcp:0.1.0 --transport stdio --provider deepseek`.
+- **RPM**: installs `/usr/bin/web-search-mcp`, hardened unit
+  `/usr/lib/systemd/system/web-search-mcp.service` and `%config(noreplace)`
+  `/etc/sysconfig/web-search-mcp`. Fresh installs only run `systemctl daemon-reload`
+  (RHEL/Fedora convention — not enabled or started automatically); upgrades
+  `try-restart` a running service. Enable explicitly after reviewing config:
+  `sudo systemctl enable --now web-search-mcp`.
+- **DEB**: installs `/usr/bin/web-search-mcp`, unit
+  `/lib/systemd/system/web-search-mcp.service` and `/etc/default/web-search-mcp`
+  (a dpkg conffile). Compressed with `xz` (not `zstd`) for compatibility with
+  older `dpkg`. On a running systemd, `postinst` enables and starts on fresh
+  install and `try-restarts` on upgrade (failures never abort `dpkg`); purge
+  cleans enablement state. `sudo apt install ./dist/web-search-mcp_..._amd64.deb`.
+- **tar.xz**: single top-level dir containing `bin/web-search-mcp`, `README.md`,
+  `LICENSE`, `systemd/web-search-mcp.service`, `config/web-search-mcp.env.example`
+  and an `install.sh` helper. Archives are reproducible (`SOURCE_DATE_EPOCH`
+  supported; fixed uid/gid 0 and 0755/0644 modes). Inside the extracted folder:
+  `sudo ./install.sh` (installs to `/usr/local` + unit in `/etc/systemd/system`),
+  `./install.sh --prefix /opt/wsm --destdir /tmp/stage` for staged installs,
+  `--no-systemd` for binary+docs only. Rewrites `ExecStart=` to match `--prefix`
+  and **never overwrites** an existing `/etc/web-search-mcp/web-search-mcp.env`.
+  It writes files only and never calls `systemctl`.
+
+All packaged systemd units run hardened (`DynamicUser=yes`, `NoNewPrivileges`,
+`ProtectSystem=strict`, `ProtectHome`, kernel/control-group protections, address
+family restriction, empty `CapabilityBoundingSet`, `Restart=on-failure`) with
+`ExecStart` free of `--listen`-style CLI flags so `EnvironmentFile` `WSM_*` values
+take effect. Config files default to `WSM_LISTEN=127.0.0.1:8080` (loopback only);
+to expose remotely set `WSM_LISTEN=0.0.0.0:8080` and `WSM_ALLOWED_HOSTS` for your
+hostname, and never put provider API keys in them (HTTP mode takes keys per
+request via `Authorization: Bearer`). Binding to ports <1024 requires extra
+capabilities or a reverse proxy.
+
 ## Development
 
 ```bash
@@ -88,6 +165,7 @@ src/
 ├── server/          # http.rs (/deepseek, /brave), stdio.rs
 └── config.rs        # CLI + env configuration
 tests/               # wiremock + rmcp-client integration tests
+scripts/             # Docker / rpm / deb / tar.xz packaging scripts (see Packaging)
 ```
 
 ## License
