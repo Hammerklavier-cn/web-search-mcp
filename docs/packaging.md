@@ -11,7 +11,9 @@ codes `0` (success), `1` (runtime/build failure), `2` (invalid CLI usage).
 | Docker | `scripts/build-docker.sh` | Image tag `web-search-mcp:<version>` | `scripts/Dockerfile`, `.dockerignore` | `docker` (uses `buildx` if available) |
 | RPM | `scripts/build-rpm.sh` | `dist/web-search-mcp-<ver>-<rel>.<rpmarch>.rpm` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` | `rpmbuild` (`rpm-build`), Linux |
 | DEB | `scripts/build-deb.sh` | `dist/web-search-mcp_<ver>-<rev>_<debarch>.deb` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` | `dpkg-deb` (≥ 1.19 for `--root-owner-group`) |
-| tar.xz | `scripts/build-tar-xz.sh` | `dist/web-search-mcp-<ver>-linux-<arch>.tar.xz` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` (`install.sh` body generated inline) | GNU `tar` + `xz` |
+| Linux tar.xz | `scripts/build-tar-xz.sh` | `dist/web-search-mcp-<ver>-linux-<arch>[-<variant>].tar.xz` | `packaging/web-search-mcp.service`, `packaging/web-search-mcp.env` (`install.sh` body generated inline) | GNU `tar` + `xz` |
+| Windows tar.xz | `scripts/build-windows-tar-xz.sh` | `dist/web-search-mcp-<ver>-windows-amd64[-<variant>].tar.xz` | `README.md`, `LICENSE` (no systemd files) | GNU `tar` + `xz` (MSYS2 UCRT64 works) |
+| Docker (prebuilt, CI) | `scripts/Dockerfile.prebuilt` | Image with prebuilt static musl binary per `TARGETARCH` | Binaries staged at `linux/<arch>/web-search-mcp` in context | `docker buildx` |
 
 All scripts set `umask 022` and verify their static input files (`README.md`,
 `LICENSE` and, for Linux packages, the `packaging/` templates) plus required
@@ -48,7 +50,7 @@ How each format uses them (no heredoc copies inside scripts):
 
 ### Binary sourcing and ELF safety
 
-Every script accepts either:
+`build-rpm.sh`, `build-deb.sh` and `build-tar-xz.sh` accept either:
 
 - `--binary <path>` — package an already-built Linux ELF binary directly (skips
   `cargo build`).
@@ -78,6 +80,13 @@ Before packaging, all three scripts verify with POSIX `od` (no `file` needed):
   `Cargo.toml`).
 - `-o` / `--output-dir <dir>` — default `<repo>/dist` (created if missing; relative
   paths are relative to the current working directory).
+- `--variant <label>` — **only `build-tar-xz.sh` and `build-windows-tar-xz.sh`**.
+  Optional label (allowed `[A-Za-z0-9._-]`, must not start with `.` or contain
+  `..`) appended to the archive filename and top-level directory:
+  `web-search-mcp-<ver>-linux-<arch>-<label>.tar.xz` or
+  `web-search-mcp-<ver>-windows-amd64-<label>.tar.xz`. Omit it for the unchanged
+  default filename. CI uses this to distinguish musl/gnu and x86-64-v3/v4 builds
+  without overloading `--arch` (ELF `e_machine` stays `62`/`183`).
 - `--keep-temp` — keep temporary build/staging directories for debugging and
   print their paths on exit (by default they are removed via an `EXIT` trap).
 - `-h` / `--help` — print usage and exit `0`; unknown flags or malformed option
@@ -249,7 +258,7 @@ so chroot installs or busy ports never abort `dpkg`:
 
 ### Archive contents and layout
 
-Single top-level directory `web-search-mcp-<version>-linux-<arch>/` containing
+Single top-level directory `web-search-mcp-<version>-linux-<arch>[-<variant>]/` containing
 exactly these entries (plus directory entries):
 
 ```
@@ -303,6 +312,78 @@ Paths written (under `<destdir>`):
 After running `install.sh` manually on a host (outside staging `DESTDIR`), apply
 with `systemctl daemon-reload && systemctl enable --now web-search-mcp`.
 
+## Windows tar.xz (`scripts/build-windows-tar-xz.sh`)
+
+Packages a Windows PE32+ AMD64 executable (built with `x86_64-pc-windows-gnu`) as
+a plain `.tar.xz` archive with **no systemd unit, `install.sh` or config files**:
+
+```
+web-search-mcp-<version>-windows-amd64[-<variant>]/
+├── web-search-mcp.exe    (0755)
+├── README.md             (0644)
+└── LICENSE               (0644)
+```
+
+### Binary sourcing and PE validation
+
+- `--binary <path>` packages an existing Windows `.exe`; without it, the script
+  runs `cargo build --release --locked --target <triple>` where `<triple>`
+  defaults to `x86_64-pc-windows-gnu` (never Cargo's implicit MSVC default).
+  `--target` must contain `windows` (exit `2` otherwise).
+- Before staging, `validate_pe_amd64` checks with POSIX `od` (no `file` or
+  `objdump` needed):
+  - file is at least 64 bytes and starts with `MZ` (`4d5a`);
+  - the 32-bit little-endian `e_lfanew` field at offset 60 points inside the file
+    (`64 <= pe_off` and `pe_off + 6 <= size`) to a `PE\0\0` (`50 45 00 00`) signature;
+  - `IMAGE_FILE_HEADER.Machine` is `0x8664` (`x86_64` AMD64). Other machines or
+    non-PE files (including Linux ELF) fail with exit code `1`.
+- Options and exit codes (`0` / `1` / `2`) mirror `build-tar-xz.sh`, including
+  `--version`, `--features`, `--arch amd64` (alias `x86_64`), `--variant`,
+  `-o`/`--output-dir`, `--keep-temp` and `SOURCE_DATE_EPOCH` reproducibility
+  (same fragment-concatenated GNU tar + `xz -9 -T1` + `xz -t` pipeline).
+
+### Recommended MSYS2 UCRT64 toolchain build
+
+On Windows build in an MSYS2 **UCRT64** environment (`msystem: UCRT64` via
+`msys2/setup-msys2`) with `mingw-w64-ucrt-x86_64-gcc` installed and:
+
+```bash
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER='C:/msys64/ucrt64/bin/gcc.exe'
+cargo build --release --locked --target x86_64-pc-windows-gnu
+scripts/build-windows-tar-xz.sh --binary target/x86_64-pc-windows-gnu/release/web-search-mcp.exe
+```
+
+Using UCRT64's `gcc.exe` makes the `x86_64-pc-windows-gnu` target link against the
+Universal C Runtime (`api-ms-win-crt-*`, in-box on Windows 10+) rather than legacy
+`msvcrt.dll`, with no `libgcc_s_seh-1.dll` or `libwinpthread-1.dll` dependencies.
+Verify imports with `objdump -p web-search-mcp.exe | grep 'DLL Name'`. CI's
+`release-windows` job asserts none of `msvcrt.dll`, `libgcc_s`, `libwinpthread`
+or `libstdc++` appear.
+
+## Prebuilt-binary Docker image (`scripts/Dockerfile.prebuilt`)
+
+`scripts/Dockerfile` builds from Rust source inside Docker (single- or
+multi-platform via QEMU/buildx). `scripts/Dockerfile.prebuilt` instead packages
+**already-built static Linux musl binaries** — used by the release workflow so
+multi-arch images never compile Rust under QEMU.
+
+Expected build context layout:
+
+```
+<context>/
+├── Dockerfile                 # copy of scripts/Dockerfile.prebuilt
+├── linux/amd64/web-search-mcp # static x86_64 musl ELF
+└── linux/arm64/web-search-mcp # static aarch64 musl ELF
+```
+
+The Dockerfile declares `ARG TARGETARCH` (BuildKit predefined per `--platform`)
+and copies `linux/${TARGETARCH}/web-search-mcp`. Its runtime stage is identical
+to `scripts/Dockerfile` (`debian:bookworm-slim`, `ca-certificates` + `curl`,
+UID/GID `10001`, `WSM_LISTEN=0.0.0.0:8080`, `RUST_LOG=info`, `/healthz`
+`HEALTHCHECK`, `ENTRYPOINT`). Even with prebuilt static binaries, cross-building
+`linux/arm64` on an amd64 host needs QEMU registered (`docker/setup-qemu-action`)
+because the runtime stage's `apt-get`/`groupadd` steps execute arm64 binaries.
+
 ## Shared systemd unit design
 
 All three Linux package formats derive from `packaging/web-search-mcp.service`,
@@ -351,3 +432,148 @@ ELF fixture):
 - Builds real `.deb` (`dpkg-deb`), `.rpm` (`rpmbuild`, after `apt-get install rpm`)
   and `.tar.xz` archives and asserts package metadata, file paths and `install.sh`
   staged installation results.
+
+The `packaging smoke (windows)` job (`packaging-windows` in `ci.yml`) runs on
+`windows-latest` under `msys2 {0}` (UCRT64) with no Rust build. It checks all
+`scripts/*.sh` for `bash -n`, LF line endings and `--help` exit `0`, verifies exit
+`2` on unknown options for `build-windows-tar-xz.sh`, builds a real Windows
+`.tar.xz` from a copy of `C:/Windows/System32/hostname.exe` (genuine AMD64 PE
+fixture), checks `xz -t` and extracted files, and asserts non-PE input exits `1`.
+
+## Releases (tag push and manual dispatch in `ci.yml`)
+
+### Triggers and gating
+
+Release jobs run only on:
+
+- **`git tag v0.1.0 && git push origin v0.1.0`** — `push` with tag pattern `v*`.
+- **Actions → CI → Run workflow** (`workflow_dispatch`) with optional inputs:
+  - `tag` (string): tag to create/update (default `v<Cargo.toml version>`).
+    Must match `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` and pass
+    `git check-ref-format`.
+  - `draft` (boolean, default `false`): create a **draft** GitHub release and
+    **skip** pushing Docker images to GHCR.
+
+`release-prep` has `needs: [fmt, check, clippy, test, packaging, packaging-windows, deny]`,
+so all normal CI gates must pass on the tagged commit before release builds start.
+
+`release-prep` enforces:
+
+1. Tag version (`TAG` without leading `v`) **must equal** `[package].version` in
+   `Cargo.toml` (clap's `--version` comes from `CARGO_PKG_VERSION`, so mismatched
+   tags would ship binaries reporting the wrong version).
+2. If the tag already exists locally (e.g. manual dispatch on an existing tag),
+   it must resolve to the commit being built (`github.sha`) — preventing assets
+   built from one commit from being uploaded onto another commit's release.
+3. Pre-release detection: a version containing `-` (e.g. `0.2.0-rc.1`) sets
+   `prerelease=true`, which marks the GitHub release as prerelease, sets
+   `make_latest: false`, and omits Docker `X.Y` and `latest` tags.
+
+### Release artifact matrix
+
+Builds run natively on GitHub-hosted runners (repo is public, so `ubuntu-22.04-arm`
+ARM64 runners are free):
+
+| Matrix label | Runner | Target triple | Linker / libc | `RUSTFLAGS` | Packages produced |
+|---|---|---|---|---|---|
+| `amd64-gnu` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | system gcc, glibc 2.35 | `-C target-cpu=x86-64` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-gnu-v3` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | glibc | `-C target-cpu=x86-64-v3` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-gnu-v4` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | glibc | `-C target-cpu=x86-64-v4` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | `musl-gcc`, static musl | `-C target-cpu=x86-64 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl-v3` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | static musl | `-C target-cpu=x86-64-v3 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl-v4` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | static musl | `-C target-cpu=x86-64-v4 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `arm64-gnu` | `ubuntu-22.04-arm` | `aarch64-unknown-linux-gnu` | native gcc, glibc 2.35 | *(default)* | `.deb`, `.rpm`, `.tar.xz` |
+| `arm64-musl` | `ubuntu-22.04-arm` | `aarch64-unknown-linux-musl` | `musl-gcc`, static musl | `-C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `windows-amd64` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64` | `.tar.xz` |
+| `windows-amd64-v3` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64-v3` | `.tar.xz` |
+| `windows-amd64-v4` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64-v4` | `.tar.xz` |
+
+Naming scheme (for version `V`):
+
+- **`.deb`** — internal `Architecture` stays `amd64` or `arm64` (Debian has no
+  `x86-64-v3` architecture), and `--revision "1+<pkg_rel>"` with
+  `pkg_rel ∈ {gnu, gnu.v3, gnu.v4, musl, musl.v3, musl.v4}` gives unique filenames
+  and distinct package versions so switching variants works via `apt install
+  ./file.deb` (no same-version refusal). Examples:
+  `web-search-mcp_<V>-1+gnu_amd64.deb`, `web-search-mcp_<V>-1+musl.v3_amd64.deb`.
+  glibc builds pass an exact `--depends "libc6 (>= <min-glibc>)"` computed from
+  `objdump -T` symbol versions; musl static builds pass `--depends ""` (no
+  `Depends:`). CI asserts `Package` and `Architecture` via `dpkg-deb -f`.
+- **`.rpm`** — internal arch stays `x86_64`/`aarch64`; `--release "1.<pkg_rel>"`
+  (RPM `Release` allows `.` but not `+`/`_` in our scripts) yields e.g.
+  `web-search-mcp-<V>-1.gnu.x86_64.rpm`, `web-search-mcp-<V>-1.musl.v4.x86_64.rpm`.
+  CI asserts metadata via `rpm -qp`.
+- **Linux `.tar.xz`** — `build-tar-xz.sh --variant` produces e.g.
+  `web-search-mcp-<V>-linux-x86_64-musl-x86-64-v3.tar.xz` and
+  `web-search-mcp-<V>-linux-aarch64-gnu.tar.xz`, each with systemd unit,
+  `config/` env example and `install.sh`.
+- **Windows `.tar.xz`** — `web-search-mcp-<V>-windows-amd64.tar.xz`,
+  `web-search-mcp-<V>-windows-amd64-x86-64-v3.tar.xz`,
+  `web-search-mcp-<V>-windows-amd64-x86-64-v4.tar.xz` (built by
+  `scripts/build-windows-tar-xz.sh`; CI checks UCRT-only DLL imports via
+  `objdump -p`).
+
+Safety and compatibility notes:
+
+- Linux musl builds assert **no `INTERP` program header** (`readelf -l`), so the
+  binary is fully static. Execution smoke tests (`--version`) run only when the
+  runner CPU reports the needed flags in `/proc/cpuinfo` (`avx2` for v3;
+  `avx512f` + `avx512bw` + `avx512dq` + `avx512vl` for v4). On Windows,
+  `x86-64-v3`/`x86-64-v4` executables are **not** executed during CI because
+  hosted runners are not guaranteed AVX-512.
+- `SOURCE_DATE_EPOCH` is set to the commit timestamp (`git log -1 --format=%ct`)
+  for reproducible `.tar.xz` archives.
+- `release-publish` downloads `release-bin-*` with `merge-multiple: true`, asserts
+  exact counts (8 `.deb` + 8 `.rpm` + 11 `.tar.xz` = 27 files, which also catches
+  filename collisions), verifies every file is non-empty, generates and checks
+  `SHA256SUMS`, and uploads everything via `softprops/action-gh-release@v3`
+  (`generate_release_notes: true`, `fail_on_unmatched_files: true`).
+- Per-job `GITHUB_TOKEN` permissions: default workflow permission is
+  `contents: read`; only `release-publish` gets `contents: write` and
+  `release-docker` gets `contents: read` + `packages: write`. If an organization
+  policy caps `GITHUB_TOKEN` permissions below these, releases will fail with
+  `403` and require org policy adjustment (or a PAT).
+
+### Docker publishing to GHCR
+
+`release-docker` publishes a **multi-architecture manifest list**
+(`linux/amd64` + `linux/arm64`) to:
+
+```
+ghcr.io/<repository-owner-lowercased>/web-search-mcp
+```
+
+- Uses `secrets.GITHUB_TOKEN` via `docker/login-action` against `ghcr.io` — **no
+  extra registry secrets to configure**.
+- Packages the **baseline musl** static binaries from `release-bin-amd64-musl`
+  and `release-bin-arm64-musl` (baseline `x86-64` so `linux/amd64` containers run
+  on any x86_64 CPU) via `scripts/Dockerfile.prebuilt` — Rust is not recompiled
+  inside Docker. QEMU (`platforms: arm64`) is used only for the small runtime
+  `apt-get`/`groupadd` layers on the arm64 leg.
+- Tags (`docker/metadata-action` with `flavor: latest=false`, explicit raw tags):
+  - Always: `:<version>` (e.g. `:0.1.0` or `:0.2.0-rc.1`).
+  - Non-prerelease only: `:<major>.<minor>` (e.g. `:0.1`) and `:latest`.
+  - Draft manual runs: skipped entirely.
+- OCI labels and annotations from `metadata-action` are attached to both image
+  config and manifest so GHCR links the package to the repository
+  (`org.opencontainers.image.source`).
+- After pushing, the job inspects the remote manifest with
+  `docker buildx imagetools inspect` (asserts both `linux/amd64` and `linux/arm64`
+  entries), runs `<image>:<version> --version` and boots the container to verify
+  `GET /healthz` returns `ok`.
+
+**Important first-publish step (GHCR visibility):** the first push to a brand-new
+GHCR package often creates it with **Private** visibility by default, even in a
+public repository. After the first release, open **GitHub → Packages →
+`web-search-mcp` → Package settings**:
+
+1. Confirm it is linked to `web-search-mcp` under **Repository access** (should
+   happen automatically from `org.opencontainers.image.source`).
+2. Under **Danger Zone / Change visibility**, switch to **Public** so users can
+   `docker pull` anonymously without logging in to `ghcr.io`.
+
+**Re-running a failed release:** re-running failed jobs from the GitHub Actions UI
+is idempotent for normal repositories (`softprops/action-gh-release` updates the
+existing release and overwrites same-named assets; GHCR tags are overwritten).
+If the repository enables GitHub's *Immutable releases* feature, existing release
+assets cannot be replaced — bump the version instead.

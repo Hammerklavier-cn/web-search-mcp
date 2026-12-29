@@ -41,9 +41,28 @@ License: **AGPL-3.0-only** (see [LICENSE](LICENSE)).
 
 ## Installation
 
-This repository does not publish prebuilt binaries to crates.io; install from a
-package you build with the scripts in `scripts/` (or build the binary directly —
-see [Building from source](#building-from-source)).
+Prebuilt packages are published on **GitHub Releases** and multi-arch container
+images on **GitHub Container Registry (GHCR)**. You can also build packages
+yourself with the scripts in `scripts/` or compile from source
+(see [Building from source](#building-from-source)). This crate is not published
+to crates.io.
+
+### Prebuilt packages (GitHub Releases)
+
+Download from the repository's **Releases** page (tag `v*`). Every release ships
+`SHA256SUMS` (`sha256sum -c SHA256SUMS` to verify):
+
+- **Linux amd64 & arm64**: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL) and `.tar.xz`.
+  - Both **`musl`** (fully static, runs on any distro, no `libc6` dependency) and
+    **`gnu`** (dynamic glibc ≥ 2.35, built on Ubuntu 22.04) flavours are provided.
+  - **amd64** additionally has **`x86-64-v3`** (AVX2) and **`x86-64-v4`** (AVX-512)
+    builds (tagged `gnu.v3`/`gnu.v4`/`musl.v3`/`musl.v4` in package names or
+    `x86-64-v3`/`x86-64-v4` in tar.xz names). Use only on CPUs that support them;
+    the default un-suffixed build is portable baseline.
+- **Windows amd64 (`x86_64-pc-windows-gnu`, MSYS2 UCRT64 toolchain)**: `.tar.xz`
+  archives (`web-search-mcp-<ver>-windows-amd64[-x86-64-v3|-x86-64-v4].tar.xz`)
+  containing `web-search-mcp.exe`, `README.md` and `LICENSE`. Extract and run
+  `web-search-mcp.exe` (uses UCRT, Windows 10+, no MinGW DLLs needed).
 
 ### Linux packages (`.rpm`, `.deb`, `.tar.xz`)
 
@@ -81,18 +100,34 @@ For a fully manual setup you can also grab the ready-to-use unit directly from
 
 ### Docker
 
-Build the image locally with the helper script (context is the repo root):
+Prebuilt multi-arch image (`linux/amd64` + `linux/arm64`, static musl binary on
+Debian slim) from GHCR:
+
+```bash
+docker pull ghcr.io/hammerklavier-cn/web-search-mcp:latest   # or :0.1.0 / :0.2.0-rc.1
+docker run --rm -p 8080:8080 ghcr.io/hammerklavier-cn/web-search-mcp:latest
+```
+
+Releases push tags `<version>` always and `<major>.<minor>` + `latest` for stable
+releases (prereleases never overwrite `latest`). See
+[docs/packaging.md](docs/packaging.md#releases-tag-push-and-manual-dispatch-in-ciyml)
+for release tags (`v*`), manual workflow dispatch and GHCR details.
+
+To build the image locally from source instead, use the helper script (context is
+the repo root):
 
 ```bash
 ./scripts/build-docker.sh --tag web-search-mcp:0.1.0
 # equivalent to: docker build -f scripts/Dockerfile -t web-search-mcp:0.1.0 .
 ```
 
-Run it (image defaults to HTTP on `0.0.0.0:8080`, non-root user, `/healthz` healthcheck):
+Run a locally built image:
 
 ```bash
 docker run --rm -p 8080:8080 web-search-mcp:0.1.0
 ```
+
+Images default to HTTP on `0.0.0.0:8080`, non-root user, `/healthz` healthcheck.
 
 ### From source
 

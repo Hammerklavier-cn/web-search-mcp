@@ -23,6 +23,7 @@ TARGET=""
 FEATURES=""
 VERSION=""
 ARCH=""
+VARIANT=""
 OUT_DIR=""
 KEEP_TEMP=0
 TMP_ROOT=""
@@ -74,6 +75,12 @@ Options:
                         aarch64 (alias arm64). Defaults to the --target
                         triple prefix, or x86_64 if --target is not given.
                         Must match the binary's ELF e_machine.
+  --variant <label>     Optional variant label appended to the archive name
+                        and top-level directory (for example musl or
+                        musl-x86-64-v3), producing
+                        web-search-mcp-<version>-linux-<arch>-<label>.tar.xz.
+                        Allowed characters: A-Z a-z 0-9 . _ - (no leading
+                        '.' or '..'). Default: no suffix.
   -o, --output-dir <dir>
                         Output directory (default: <repo>/dist). Created if
                         missing.
@@ -228,6 +235,17 @@ while (($# > 0)); do
     --arch=*)
       ARCH="${1#*=}"
       [[ -n "$ARCH" ]] || die_usage "option --arch requires a non-empty value"
+      shift
+      ;;
+    --variant)
+      need_value "$@"
+      [[ -n "$2" ]] || die_usage "option --variant requires a non-empty value"
+      VARIANT="$2"
+      shift 2
+      ;;
+    --variant=*)
+      VARIANT="${1#*=}"
+      [[ -n "$VARIANT" ]] || die_usage "option --variant requires a non-empty value"
       shift
       ;;
     -o|--output-dir)
@@ -389,6 +407,14 @@ else
   NORMALIZED_ARCH="x86_64"
 fi
 
+VARIANT_SUFFIX=""
+if [[ -n "$VARIANT" ]]; then
+  if [[ ! "$VARIANT" =~ ^[A-Za-z0-9._-]+$ || "$VARIANT" == .* || "$VARIANT" == *..* ]]; then
+    die_usage "invalid --variant '$VARIANT': only [A-Za-z0-9._-] are allowed; must not start with '.' or contain '..'"
+  fi
+  VARIANT_SUFFIX="-$VARIANT"
+fi
+
 if [[ -n "$VERSION" ]]; then
   if [[ ! "$VERSION" =~ ^[A-Za-z0-9.+~_-]+$ ]]; then
     die_usage "invalid --version '$VERSION': only [A-Za-z0-9.+~_-] are allowed (no '/', spaces, or shell-special characters)"
@@ -469,7 +495,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-TOP_NAME="web-search-mcp-${VERSION}-linux-${NORMALIZED_ARCH}"
+TOP_NAME="web-search-mcp-${VERSION}-linux-${NORMALIZED_ARCH}${VARIANT_SUFFIX}"
 OUT_NAME="${TOP_NAME}.tar.xz"
 STAGE_PARENT="$TMP_ROOT/stage"
 STAGE_DIR="$STAGE_PARENT/$TOP_NAME"

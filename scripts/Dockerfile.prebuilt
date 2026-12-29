@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+#
+# Prebuilt-binary web-search-mcp container image (used by CI release workflow).
+#
+# Build context layout expected by this Dockerfile:
+#   linux/amd64/web-search-mcp   (static Linux x86_64 musl binary)
+#   linux/arm64/web-search-mcp   (static Linux aarch64 musl binary)
+# BuildKit sets the predefined TARGETARCH build arg from --platform.
+#
+# Example (from a directory with that layout and this file as Dockerfile):
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#     -t ghcr.io/owner/web-search-mcp:0.1.0 --push .
+#
+# Runtime defaults and layout match scripts/Dockerfile (debian:bookworm-slim,
+# curl healthcheck, non-root UID/GID 10001, HTTP on 0.0.0.0:8080). The binaries
+# are fully static musl executables with embedded webpki-roots CA certificates,
+# so they run on any runtime base without glibc version coupling.
+
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root system user/group with fixed IDs (same as scripts/Dockerfile).
+RUN groupadd --system --gid 10001 web-search-mcp \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home \
+       --shell /usr/sbin/nologin web-search-mcp
+
+COPY --chmod=0755 linux/${TARGETARCH}/web-search-mcp /usr/local/bin/web-search-mcp
+
+ENV WSM_LISTEN=0.0.0.0:8080 \
+    RUST_LOG=info
+
+EXPOSE 8080
+USER 10001:10001
+
+# Shell form: ${WSM_LISTEN##*:} is expanded at container runtime so overriding
+# WSM_LISTEN's port via -e WSM_LISTEN=... also updates the healthcheck port.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${WSM_LISTEN##*:}/healthz" >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/web-search-mcp"]

@@ -3,7 +3,22 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0 or v0.2.0-rc.1; must match Cargo.toml version). Default: v<Cargo.toml version>.'
+        required: false
+        type: string
+      draft:
+        description: 'Create a draft GitHub release and skip pushing Docker images to GHCR'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,7 +28,7 @@ jobs:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -23,7 +38,7 @@ jobs:
     name: check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -36,7 +51,7 @@ jobs:
     name: clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -51,7 +66,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-features
@@ -60,7 +75,7 @@ jobs:
     name: packaging smoke (linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install packaging tools
         run: |
           sudo apt-get update
@@ -140,11 +155,649 @@ jobs:
           verify_unit "$WORK/stage-root/etc/systemd/system/web-search-mcp.service" /usr/local/bin/web-search-mcp
           echo "All packaging smoke checks passed."
 
+  packaging-windows:
+    name: packaging smoke (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: false
+          install: >-
+            tar
+            xz
+      - name: Build and inspect Windows .tar.xz
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            if grep -q $'\r' "$f"; then echo "CRLF line endings in $f" >&2; exit 1; fi
+            "$f" --help >/dev/null
+          done
+          rc=0
+          scripts/build-windows-tar-xz.sh --unknown-option >/dev/null 2>&1 || rc=$?
+          if [[ "$rc" -ne 2 ]]; then
+            echo "build-windows-tar-xz.sh: expected exit 2 on unknown option, got $rc" >&2
+            exit 1
+          fi
+
+          # Real x86_64 Windows PE fixture (no Rust build needed)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "$WORK"' EXIT
+          cp -L C:/Windows/System32/hostname.exe "$WORK/web-search-mcp.exe"
+          chmod 0755 "$WORK/web-search-mcp.exe"
+
+          scripts/build-windows-tar-xz.sh --binary "$WORK/web-search-mcp.exe" \
+            --version 0.0.0-test --variant x86-64-v3 -o "$WORK/out"
+          TXZ="$WORK/out/web-search-mcp-0.0.0-test-windows-amd64-x86-64-v3.tar.xz"
+          test -f "$TXZ"
+          xz -t "$TXZ"
+          mkdir -p "$WORK/x"
+          tar -xJf "$TXZ" -C "$WORK/x"
+          TOP="$WORK/x/web-search-mcp-0.0.0-test-windows-amd64-x86-64-v3"
+          test -f "$TOP/web-search-mcp.exe"
+          test -f "$TOP/README.md"
+          test -f "$TOP/LICENSE"
+
+          # Non-PE binary must be rejected with exit code 1
+          printf 'not a PE binary, just text.....\n' > "$WORK/not-pe.exe"
+          rc=0
+          scripts/build-windows-tar-xz.sh --binary "$WORK/not-pe.exe" -o "$WORK/out2" >/dev/null 2>&1 || rc=$?
+          if [[ "$rc" -ne 1 ]]; then
+            echo "Expected non-PE binary to fail with exit 1, got $rc" >&2
+            exit 1
+          fi
+          echo "Windows packaging smoke checks passed."
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
+
+  # ---------------- Release jobs (tag v* push or manual dispatch) ----------------
+
+  release-prep:
+    name: release metadata
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [fmt, check, clippy, test, packaging, packaging-windows, deny]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      major_minor: ${{ steps.meta.outputs.major_minor }}
+      docker_image: ${{ steps.meta.outputs.docker_image }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Resolve and validate release tag, version and image name
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          CARGO_VERSION=$(awk '
+            /^[[:space:]]*\[/ {
+                in_package = ($0 ~ /^[[:space:]]*\[package\][[:space:]]*(#.*)?$/)
+                next
+            }
+            in_package && /^[[:space:]]*version[[:space:]]*=/ {
+                line = $0
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                sub(/[[:space:]]*#.*$/, "", line)
+                sub(/[[:space:]]+$/, "", line)
+                if (line ~ /^".*"$/ || line ~ /^\047.*\047$/) {
+                    line = substr(line, 2, length(line) - 2)
+                }
+                print line
+                exit
+            }
+          ' Cargo.toml)
+          [[ -n "$CARGO_VERSION" ]] || { echo "Could not read [package] version from Cargo.toml" >&2; exit 1; }
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v$CARGO_VERSION"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+            || ! git check-ref-format "refs/tags/$TAG"; then
+            echo "Invalid release tag '$TAG': expected 'v<semver>' like v0.1.0 or v0.2.0-rc.1" >&2
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" != "$CARGO_VERSION" ]]; then
+            echo "Tag '$TAG' version ($VERSION) does not match Cargo.toml version ($CARGO_VERSION)." >&2
+            echo "Bump Cargo.toml [package] version and commit it before tagging." >&2
+            exit 1
+          fi
+
+          # Refuse to build assets from a different commit than an already existing tag.
+          if git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null; then
+            TAG_COMMIT=$(git rev-list -n 1 "refs/tags/$TAG")
+            HEAD_COMMIT=$(git rev-parse "$GITHUB_SHA")
+            if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
+              echo "Tag '$TAG' already points to $TAG_COMMIT, but this run builds $HEAD_COMMIT." >&2
+              echo "Refusing to overwrite a release built from another commit." >&2
+              exit 1
+            fi
+          fi
+
+          PRERELEASE=false
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE=true
+          fi
+          BASE_VER="${VERSION%%-*}"
+          MAJOR_MINOR="${BASE_VER%.*}"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$GITHUB_SHA")
+          DOCKER_IMAGE="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "prerelease=$PRERELEASE"
+            echo "major_minor=$MAJOR_MINOR"
+            echo "docker_image=$DOCKER_IMAGE"
+            echo "source_date_epoch=$SOURCE_DATE_EPOCH"
+          } >> "$GITHUB_OUTPUT"
+
+  release-linux:
+    name: release (${{ matrix.label }})
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: release-prep
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: amd64-gnu
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            libc: gnu
+            rustflags: "-C target-cpu=x86-64"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: gnu
+            variant: gnu
+          - label: amd64-gnu-v3
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            libc: gnu
+            rustflags: "-C target-cpu=x86-64-v3"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: gnu.v3
+            variant: gnu-x86-64-v3
+          - label: amd64-gnu-v4
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            libc: gnu
+            rustflags: "-C target-cpu=x86-64-v4"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: gnu.v4
+            variant: gnu-x86-64-v4
+          - label: amd64-musl
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            libc: musl
+            rustflags: "-C target-cpu=x86-64 -C link-arg=-static"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: musl
+            variant: musl
+          - label: amd64-musl-v3
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            libc: musl
+            rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-static"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: musl.v3
+            variant: musl-x86-64-v3
+          - label: amd64-musl-v4
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            libc: musl
+            rustflags: "-C target-cpu=x86-64-v4 -C link-arg=-static"
+            deb_arch: amd64
+            rpm_arch: x86_64
+            pkg_rel: musl.v4
+            variant: musl-x86-64-v4
+          - label: arm64-gnu
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            libc: gnu
+            rustflags: ""
+            deb_arch: arm64
+            rpm_arch: aarch64
+            pkg_rel: gnu
+            variant: gnu
+          - label: arm64-musl
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+            libc: musl
+            rustflags: "-C link-arg=-static"
+            deb_arch: arm64
+            rpm_arch: aarch64
+            pkg_rel: musl
+            variant: musl
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      RUSTC_BOOTSTRAP: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-linux-${{ matrix.label }}
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm xz-utils musl-tools binutils
+      - name: Build release binary and smoke check
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            x86_64-unknown-linux-musl)
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+            aarch64-unknown-linux-musl)
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+          esac
+
+          cargo build --release --locked --target "${{ matrix.target }}"
+          BIN="target/${{ matrix.target }}/release/web-search-mcp"
+          test -x "$BIN"
+
+          if [[ "${{ matrix.libc }}" == musl ]]; then
+            phdrs=$(readelf -l "$BIN")
+            if grep -q INTERP <<< "$phdrs"; then
+              echo "Expected fully static musl binary without an INTERP segment" >&2
+              exit 1
+            fi
+          fi
+
+          # Only execute binaries whose microarchitecture the runner CPU supports.
+          run_smoke=1
+          case "${{ matrix.rustflags }}" in
+            *x86-64-v3*)
+              if ! grep -qm1 -w avx2 /proc/cpuinfo; then run_smoke=0; fi ;;
+            *x86-64-v4*)
+              if ! grep -qm1 -w avx512f /proc/cpuinfo \
+                || ! grep -qm1 -w avx512bw /proc/cpuinfo \
+                || ! grep -qm1 -w avx512dq /proc/cpuinfo \
+                || ! grep -qm1 -w avx512vl /proc/cpuinfo; then
+                run_smoke=0
+              fi ;;
+          esac
+          if [[ "$run_smoke" -eq 1 ]]; then
+            "$BIN" --version
+          else
+            echo "Runner CPU lacks microarch features; skipping execution smoke test."
+          fi
+
+      - name: Build deb, rpm and tar.xz and inspect metadata
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.release-prep.outputs.source_date_epoch }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.release-prep.outputs.version }}"
+          OUT="$GITHUB_WORKSPACE/dist"
+          BIN="$GITHUB_WORKSPACE/target/${{ matrix.target }}/release/web-search-mcp"
+          mkdir -p "$OUT"
+
+          if [[ "${{ matrix.libc }}" == gnu ]]; then
+            MIN_GLIBC=$(objdump -T "$BIN" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' \
+              | sed 's/^GLIBC_//' | sort -Vu | tail -n1 || true)
+            [[ -n "$MIN_GLIBC" ]] || MIN_GLIBC="2.35"
+            DEB_DEPENDS="libc6 (>= $MIN_GLIBC)"
+          else
+            DEB_DEPENDS=""
+          fi
+          echo "Debian Depends field: '${DEB_DEPENDS:-<none (static)>}'"
+
+          scripts/build-deb.sh --binary "$BIN" --arch "${{ matrix.deb_arch }}" \
+            --version "$VERSION" --revision "1+${{ matrix.pkg_rel }}" \
+            --depends "$DEB_DEPENDS" -o "$OUT"
+          scripts/build-rpm.sh --binary "$BIN" --arch "${{ matrix.rpm_arch }}" \
+            --version "$VERSION" --release "1.${{ matrix.pkg_rel }}" -o "$OUT"
+          scripts/build-tar-xz.sh --binary "$BIN" --arch "${{ matrix.rpm_arch }}" \
+            --version "$VERSION" --variant "${{ matrix.variant }}" -o "$OUT"
+
+          shopt -s nullglob
+          debs=("$OUT"/*.deb)
+          rpms=("$OUT"/*.rpm)
+          txzs=("$OUT"/*.tar.xz)
+          shopt -u nullglob
+          [[ "${#debs[@]}" -eq 1 && "${#rpms[@]}" -eq 1 && "${#txzs[@]}" -eq 1 ]] \
+            || { echo "Unexpected artifact count in $OUT" >&2; ls -la "$OUT"; exit 1; }
+
+          [[ "$(dpkg-deb -f "${debs[0]}" Package)" == "web-search-mcp" ]]
+          [[ "$(dpkg-deb -f "${debs[0]}" Architecture)" == "${{ matrix.deb_arch }}" ]]
+          [[ "$(rpm -qp --qf '%{NAME} %{ARCH}' "${rpms[0]}")" == "web-search-mcp ${{ matrix.rpm_arch }}" ]]
+          xz -t "${txzs[0]}"
+          ls -lh "$OUT"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-bin-${{ matrix.label }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release-windows:
+    name: release (${{ matrix.label }}, MSYS2 UCRT64)
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: release-prep
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-amd64
+            cpu: x86-64
+            variant: ""
+          - label: windows-amd64-v3
+            cpu: x86-64-v3
+            variant: x86-64-v3
+          - label: windows-amd64-v4
+            cpu: x86-64-v4
+            variant: x86-64-v4
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            tar
+            xz
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-${{ matrix.label }}
+      - name: Build with x86_64-pc-windows-gnu via UCRT64 gcc
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
+          export RUSTC_BOOTSTRAP=1
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER='C:/msys64/ucrt64/bin/gcc.exe'
+          export RUSTFLAGS="-C target-cpu=${{ matrix.cpu }}"
+
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+          BIN="target/x86_64-pc-windows-gnu/release/web-search-mcp.exe"
+          test -f "$BIN"
+
+          # Must link against UCRT and must not pull MinGW runtime DLLs or legacy MSVCRT.
+          dlls=$(objdump -p "$BIN" | grep -i 'DLL Name' || true)
+          echo "$dlls"
+          if grep -qiE 'msvcrt\.dll|libgcc_s|libwinpthread|libstdc\+\+' <<< "$dlls"; then
+            echo "Unexpected non-UCRT runtime DLL dependency above" >&2
+            exit 1
+          fi
+
+          if [[ "${{ matrix.cpu }}" == "x86-64" ]]; then
+            "$BIN" --version
+          else
+            echo "Skipping execution of ${{ matrix.cpu }} binary on unknown runner CPU."
+          fi
+
+      - name: Package tar.xz
+        shell: msys2 {0}
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.release-prep.outputs.source_date_epoch }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
+          BIN="$PWD/target/x86_64-pc-windows-gnu/release/web-search-mcp.exe"
+          ARGS=(--binary "$BIN" --arch amd64 --version "${{ needs.release-prep.outputs.version }}" -o "$PWD/dist")
+          if [[ -n "${{ matrix.variant }}" ]]; then
+            ARGS+=(--variant "${{ matrix.variant }}")
+          fi
+          scripts/build-windows-tar-xz.sh "${ARGS[@]}"
+
+          shopt -s nullglob
+          txzs=("$PWD"/dist/*.tar.xz)
+          shopt -u nullglob
+          [[ "${#txzs[@]}" -eq 1 ]] || { echo "Expected exactly one tar.xz" >&2; exit 1; }
+          xz -t "${txzs[0]}"
+          ls -lh "$PWD/dist"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-bin-${{ matrix.label }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release-publish:
+    name: publish GitHub release
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [release-prep, release-linux, release-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-bin-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify asset set and generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          debs=( *.deb )
+          rpms=( *.rpm )
+          txzs=( *.tar.xz )
+          shopt -u nullglob
+          echo "Counts: deb=${#debs[@]} rpm=${#rpms[@]} tar.xz=${#txzs[@]}"
+          [[ "${#debs[@]}" -eq 8 && "${#rpms[@]}" -eq 8 && "${#txzs[@]}" -eq 11 ]] \
+            || { echo "Expected 8 deb, 8 rpm and 11 tar.xz files; check for missing jobs or filename collisions" >&2; ls -la; exit 1; }
+
+          for f in "${debs[@]}" "${rpms[@]}" "${txzs[@]}"; do
+            [[ -s "$f" ]] || { echo "Empty artifact: $f" >&2; exit 1; }
+          done
+          sha256sum -- "${debs[@]}" "${rpms[@]}" "${txzs[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          ls -lh
+
+      - name: Write release notes header
+        env:
+          VERSION: ${{ needs.release-prep.outputs.version }}
+          DOCKER_IMAGE: ${{ needs.release-prep.outputs.docker_image }}
+        run: |
+          cat > release-body.md <<EOF
+          ## Packages and Docker image
+
+          ### Container image (GHCR)
+
+          Multi-architecture image (\`linux/amd64\`, \`linux/arm64\`, static musl binaries on Debian slim):
+
+          \`\`\`bash
+          docker pull ${DOCKER_IMAGE}:${VERSION}
+          docker run --rm -p 8080:8080 ${DOCKER_IMAGE}:${VERSION}
+          \`\`\`
+
+          ### Linux packages
+
+          Built on Ubuntu 22.04 in both **glibc** (\`gnu\`, dynamic) and **musl** (\`musl\`, fully static) flavours:
+
+          | Variant label | libc | CPU baseline | Debian revision / RPM release |
+          |---|---|---|---|
+          | \`gnu\` | glibc (>= 2.35) | x86-64 / arm64 baseline | \`1+gnu\` / \`1.gnu\` |
+          | \`gnu.v3\` | glibc (>= 2.35) | **x86-64-v3** (AVX2, BMI2, FMA...) | \`1+gnu.v3\` / \`1.gnu.v3\` |
+          | \`gnu.v4\` | glibc (>= 2.35) | **x86-64-v4** (AVX-512F/BW/DQ/VL) | \`1+gnu.v4\` / \`1.gnu.v4\` |
+          | \`musl\` | static musl (any distro) | x86-64 / arm64 baseline | \`1+musl\` / \`1.musl\` |
+          | \`musl.v3\` | static musl | **x86-64-v3** | \`1+musl.v3\` / \`1.musl.v3\` |
+          | \`musl.v4\` | static musl | **x86-64-v4** | \`1+musl.v4\` / \`1.musl.v4\` |
+
+          - **\`amd64\` / \`x86_64\`** packages exist for all flavours above; **\`arm64\` / \`aarch64\`** packages exist for \`gnu\` and \`musl\` (baseline).
+          - **glibc (\`gnu\`)** \`.deb\` records the exact \`libc6 (>= ...)\` minimum from symbol versions; use \`musl\` builds on older distros (e.g. RHEL 9 / glibc 2.34).
+          - **\`x86-64-v3\` / \`x86-64-v4\`** binaries are compiled with \`-C target-cpu=x86-64-v3\` / \`x86-64-v4\` and **will crash with illegal instruction** on CPUs lacking those features. The \`linux/amd64\` Docker image uses the portable baseline binary.
+          - Install: \`sudo apt install ./<file>.deb\` (Debian/Ubuntu) or \`sudo dnf install ./<file>.rpm\` (Fedora/RHEL). \`.tar.xz\` archives contain \`install.sh\` and the systemd unit for manual \`/usr/local\` installs.
+
+          ### Windows packages
+
+          - Built for \`x86_64-pc-windows-gnu\` with the **MSYS2 UCRT64** GCC toolchain (linked against UCRT, no MinGW runtime DLLs required; Windows 10+).
+          - Assets: \`web-search-mcp-${VERSION}-windows-amd64.tar.xz\` (baseline), \`...-windows-amd64-x86-64-v3.tar.xz\` and \`...-windows-amd64-x86-64-v4.tar.xz\`.
+          - Extract with \`tar -xJf <file>.tar.xz\` (Windows 10+ ships \`tar.exe\`) and run \`web-search-mcp.exe\`.
+
+          ### Checksums
+
+          Download \`SHA256SUMS\` next to the packages and run \`sha256sum -c SHA256SUMS\` to verify integrity.
+
+          ---
+          EOF
+
+      - name: Create or update GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release-prep.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          body_path: release-body.md
+          generate_release_notes: true
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+          prerelease: ${{ needs.release-prep.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.release-prep.outputs.prerelease == 'true' && 'false' || 'true' }}
+          fail_on_unmatched_files: true
+          files: dist/*
+
+  release-docker:
+    name: publish multi-arch Docker image (GHCR)
+    if: (github.event_name == 'workflow_dispatch' && inputs.draft == false) || github.ref_type == 'tag'
+    needs: [release-prep, release-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download baseline amd64 musl archive
+        uses: actions/download-artifact@v7
+        with:
+          name: release-bin-amd64-musl
+          path: musl-dl/amd64
+
+      - name: Download baseline arm64 musl archive
+        uses: actions/download-artifact@v7
+        with:
+          name: release-bin-arm64-musl
+          path: musl-dl/arm64
+
+      - name: Assemble prebuilt Docker build context
+        run: |
+          set -euo pipefail
+          mkdir -p docker-ctx/linux/amd64 docker-ctx/linux/arm64
+          for arch in amd64 arm64; do
+            shopt -s nullglob
+            archives=( musl-dl/$arch/*.tar.xz )
+            shopt -u nullglob
+            [[ "${#archives[@]}" -eq 1 ]] \
+              || { echo "Expected 1 musl tar.xz for $arch, found ${#archives[@]}" >&2; exit 1; }
+            tmp=$(mktemp -d)
+            tar -xJf "${archives[0]}" -C "$tmp"
+            cp "$tmp"/*/bin/web-search-mcp "docker-ctx/linux/$arch/web-search-mcp"
+            chmod 0755 "docker-ctx/linux/$arch/web-search-mcp"
+            rm -rf "$tmp"
+          done
+          cp scripts/Dockerfile.prebuilt docker-ctx/Dockerfile
+          printf '*\n!linux/\n!linux/**\n!Dockerfile\n' > docker-ctx/.dockerignore
+
+          grep -q 'X86-64' <(readelf -h docker-ctx/linux/amd64/web-search-mcp)
+          grep -q 'AArch64' <(readelf -h docker-ctx/linux/arm64/web-search-mcp)
+
+      - name: Set up QEMU (for arm64 runtime layer steps)
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ needs.release-prep.outputs.docker_image }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ needs.release-prep.outputs.version }}
+            type=raw,value=${{ needs.release-prep.outputs.major_minor }},enable=${{ needs.release-prep.outputs.prerelease != 'true' }}
+            type=raw,value=latest,enable=${{ needs.release-prep.outputs.prerelease != 'true' }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v7
+        with:
+          context: docker-ctx
+          file: docker-ctx/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha,scope=wsm-docker-release
+          cache-to: type=gha,mode=max,scope=wsm-docker-release
+
+      - name: Verify pushed manifest and run container smoke check
+        run: |
+          set -euo pipefail
+          IMG="${{ needs.release-prep.outputs.docker_image }}:${{ needs.release-prep.outputs.version }}"
+          docker buildx imagetools inspect "$IMG" > manifest.txt
+          cat manifest.txt
+          grep -q 'linux/amd64' manifest.txt
+          grep -q 'linux/arm64' manifest.txt
+
+          docker run --rm --platform linux/amd64 "$IMG" --version
+          docker run -d --name wsm-smoke --platform linux/amd64 -p 127.0.0.1:18080:8080 "$IMG"
+          trap 'docker rm -f wsm-smoke >/dev/null 2>&1 || true' EXIT
+          ok=0
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/healthz | grep -q ok; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ok" -ne 1 ]]; then
+            docker logs wsm-smoke
+            exit 1
+          fi
+          echo "Container HTTP /healthz smoke check passed."

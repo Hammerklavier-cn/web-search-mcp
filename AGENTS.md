@@ -134,11 +134,13 @@ tests/
 ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
 ├── e2e_http.rs, e2e_brave.rs, e2e_stdio.rs               # real MCP client (rmcp) end-to-end tests
 └── tls_smoke.rs       # #[ignore]d live network smoke test (requires internet access)
-scripts/               # build-docker.sh, Dockerfile, build-rpm.sh, build-deb.sh, build-tar-xz.sh
+scripts/               # build-docker.sh, Dockerfile, Dockerfile.prebuilt, build-rpm.sh,
+                       # build-deb.sh, build-tar-xz.sh, build-windows-tar-xz.sh
 packaging/             # canonical systemd templates: web-search-mcp.service + web-search-mcp.env
 .cargo/config.toml     # sets RUSTC_BOOTSTRAP = "1"
 deny.toml              # cargo-deny bans/licenses/advisories/sources policy
-.github/workflows/ci.yml  # jobs: fmt, check, clippy, test (ubuntu+windows), packaging smoke, deny
+.github/workflows/ci.yml  # jobs: fmt, check, clippy, test (ubuntu+windows), packaging smoke
+                       # (linux + windows), deny, and release-* jobs (tag v* / workflow_dispatch)
 ```
 
 ### Tool handler pattern (follow for new tools/providers)
@@ -293,12 +295,50 @@ Gotchas learned on this repo — don't rediscover them the hard way:
 - Keep executable bit (`chmod +x`) on shell scripts in git — on Windows
   (`core.fileMode=false`), after staging run `git update-index --chmod=+x
   scripts/<script>.sh` so git records mode `100755`.
+- `scripts/build-tar-xz.sh` also accepts optional `--variant <label>` (appended to
+  `TOP_NAME` and filename; omitted = unchanged default name) used by CI to label
+  musl/gnu and microarch flavours.
+- `scripts/build-windows-tar-xz.sh` packages Windows PE AMD64 `.exe` archives
+  (plain `.tar.xz` with `web-search-mcp.exe`, `README.md`, `LICENSE` — **no**
+  systemd unit or `install.sh`). Validates `MZ` + `PE\0\0` + `Machine=0x8664` via
+  POSIX `od`; same exit-code (`0/1/2`) and reproducible GNU tar conventions.
+- `scripts/Dockerfile.prebuilt` packages prebuilt static musl binaries from
+  `linux/${TARGETARCH}/web-search-mcp` in its build context (runtime stage matches
+  `scripts/Dockerfile`). Local `scripts/Dockerfile` source builds are unchanged.
 - CI has a `packaging smoke (linux)` job (`ubuntu-latest`) that runs real `dpkg-deb`,
   `rpmbuild` and `tar` builds using `/usr/bin/true` copied as an ELF fixture (no
   Rust compile) and `systemd-analyze verify --root=...` with stub target files on
-  the canonical and packaged units. Run that job's exact shell block locally (in
-  WSL `/tmp`, with `dpkg-deb` and a non-root `rpmbuild` wrapper) after changing
-  packaging scripts or `packaging/` files, and keep `docs/packaging.md` in sync.
+  the canonical and packaged units. A `packaging smoke (windows)` job
+  (`packaging-windows`, `windows-latest` + `msys2/setup-msys2` UCRT64) runs the same
+  script checks and builds a Windows `.tar.xz` from `C:/Windows/System32/hostname.exe`
+  as a PE fixture. Run the Linux job's exact shell block locally (in WSL `/tmp`,
+  with `dpkg-deb` and a non-root `rpmbuild` wrapper) after changing packaging
+  scripts or `packaging/` files, and keep `docs/packaging.md` in sync.
+- **Release jobs in `ci.yml`** (`release-prep`, `release-linux`, `release-windows`,
+  `release-publish`, `release-docker`) trigger on tags `v*` or manual
+  `workflow_dispatch` (`tag`, `draft` inputs) and only after all CI jobs pass.
+  - Tag version must match `Cargo.toml` version (`clap` prints `CARGO_PKG_VERSION`).
+  - Linux matrix: `ubuntu-22.04` (amd64) and `ubuntu-22.04-arm` (arm64) on `*-gnu`
+    and `*-musl` targets; amd64 has baseline + `x86-64-v3` + `x86-64-v4`
+    (`-C target-cpu=...`). Musl uses `musl-tools` (`musl-gcc` linker) +
+    `-C link-arg=-static` and asserts no ELF `INTERP`. Variant distinctiveness in
+    deb/rpm metadata comes from `--revision "1+<pkg_rel>"` (`+`/`.` separators,
+    no `-`/`_`) and `--release "1.<pkg_rel>"` — keep inside each script's regex.
+  - Windows matrix: `windows-latest` + `msys2/setup-msys2` (`msystem: UCRT64`,
+    `path-type: inherit`, `mingw-w64-ucrt-x86_64-gcc`) and
+    `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=C:/msys64/ucrt64/bin/gcc.exe` for
+    `x86_64-pc-windows-gnu` (UCRT-linked, no MinGW DLLs). Runs `shell: msys2 {0}`;
+    cargo from rustup needs `$HOME/.cargo/bin` on `PATH` inside that shell.
+  - Never execute `x86-64-v4` binaries on CI runners without checking CPU flags
+    (`avx512f`/`bw`/`dq`/`vl` on Linux; Windows v3/v4 only checked, not executed).
+  - Docker publish targets GHCR (`ghcr.io/<owner-lowercased>/web-search-mcp`)
+    multi-arch `linux/amd64,linux/arm64` from **baseline musl** binaries via
+    `scripts/Dockerfile.prebuilt` and `GITHUB_TOKEN` (`packages: write`).
+  - **Node 20 was removed from GitHub runners (Sept 2026)**: new/modified steps
+    must use Node 24 action majors (`actions/checkout@v5`,
+    `actions/upload-artifact@v7`, `actions/download-artifact@v7`,
+    `softprops/action-gh-release@v3`, `docker/*-action` v4/v6/v7 Node 24 majors).
+    Check `runs.using` in upstream `action.yml` before bumping action versions.
 
 ## Local development machine quirks (this Windows environment)
 
