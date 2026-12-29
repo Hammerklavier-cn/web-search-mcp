@@ -26,7 +26,6 @@ fn req(url: &str) -> FetchRequest {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek fetch"]
 async fn roundtrip() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -49,7 +48,6 @@ async fn roundtrip() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek fetch"]
 async fn invalid_url_never_hits_upstream() {
     let server = MockServer::start().await;
     let err = provider(&server.uri())
@@ -60,7 +58,6 @@ async fn invalid_url_never_hits_upstream() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek fetch"]
 async fn upstream_404_maps_to_error() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

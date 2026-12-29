@@ -73,6 +73,11 @@ impl RateLimiter {
         if self.qps == 0 {
             return Ok(());
         }
+        // A zero-capacity bucket can never grant a token; reject instead of
+        // looping forever on sleep/refill.
+        if self.burst == 0 {
+            return Err(Error::RateLimited);
+        }
         let fingerprint = key.fingerprint();
         loop {
             let burst = self.burst as f64;

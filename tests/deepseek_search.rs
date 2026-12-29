@@ -30,7 +30,6 @@ fn req(query: &str) -> SearchRequest {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek text search"]
 async fn roundtrip_maps_request_and_response() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -63,7 +62,6 @@ async fn roundtrip_maps_request_and_response() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek text search"]
 async fn empty_results_are_ok() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -83,7 +81,6 @@ async fn empty_results_are_ok() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek text search"]
 async fn invalid_query_never_hits_upstream() {
     let server = MockServer::start().await; // no mocks: any request would 404
     let err = provider(&server.uri())
@@ -94,7 +91,6 @@ async fn invalid_query_never_hits_upstream() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek text search"]
 async fn upstream_400_maps_to_error_without_retry() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -120,7 +116,6 @@ async fn upstream_400_maps_to_error_without_retry() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek text search"]
 async fn optional_fields_forwarded() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

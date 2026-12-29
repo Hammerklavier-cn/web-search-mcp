@@ -34,7 +34,6 @@ fn t2i(query: &str) -> ImageSearchRequest {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek image search"]
 async fn text_to_image_roundtrip_with_content_blocks() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -73,7 +72,6 @@ async fn text_to_image_roundtrip_with_content_blocks() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek image search"]
 async fn image_to_image_with_url_and_region() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -117,7 +115,6 @@ async fn image_to_image_with_url_and_region() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek image search"]
 async fn image_to_image_with_base64() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -151,7 +148,6 @@ async fn image_to_image_with_base64() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek image search"]
 async fn need_content_false_yields_empty_content() {
     let server = MockServer::start().await;
     let mut body = common::sample_image_response();
@@ -171,7 +167,6 @@ async fn need_content_false_yields_empty_content() {
 }
 
 #[tokio::test]
-#[ignore = "M1 provider task: DeepSeek image search"]
 async fn text_to_image_with_image_is_rejected_locally() {
     let server = MockServer::start().await;
     let mut r = t2i("poster");
