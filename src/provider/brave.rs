@@ -11,10 +11,11 @@
 //!   `key.secret()` here. Never log it.
 //! - `Accept: application/json`, `Accept-Encoding: gzip` (reqwest gzip feature handles decompression).
 //!
-//! Query parameters (all optional except `q`):
-//! - `q` (string, REQUIRED): 1..=400 Unicode chars (also NOT all whitespace),
-//!   max 50 words. Supports operators (`site:`, `filetype:`, `"phrase"`, `-word`).
-//! - `country` (string, default `us`): 2-letter ISO code or `ALL`. Map from `req.country`.
+//! Query parameters (verified against official OpenAPI, 2026-12-30):
+//! - `q` (string, REQUIRED): 1..=600 Unicode chars, max 75 words, not blank.
+//!   Supports operators (`site:`, `filetype:`, `"phrase"`, `-word`).
+//! - `country` (string, default `US`): 2-letter uppercase ISO code or `ALL`.
+//!   Map from `req.country` (case-insensitive locally, uppercased on send).
 //! - `search_lang` (string, default `en`): map from `req.search_lang`.
 //! - `count` (int, default 20): **1..=20** (Brave's maximum is 20, NOT 50!).
 //!   Map from `req.count`; validate 1..=20 locally (not 1..=50!).
@@ -23,6 +24,8 @@
 //! - `freshness` (string): `pd` | `pw` | `pm` | `py` | `YYYY-MM-DDtoYYYY-MM-DD`.
 //! - `text_decorations` (bool, default true): send `text_decorations=false` so
 //!   snippets have no `<strong>` markup (better for LLM consumption).
+//! - Send `extra_snippets=true` so Brave returns up to 5 additional excerpts per
+//!   result (included in `summary` for richer model context).
 //! - Always request `result_filter=web` so the response only includes web results.
 //!
 //! Response 200 shape:
@@ -59,9 +62,11 @@
 //! `Error::from_upstream` ALREADY parses `detail`/`code` and handles Brave retry
 //! overrides: `RATE_LIMITED` (429) retryable, `QUOTA_LIMITED` (429) NOT retryable.
 //! `UpstreamClient::get_json` ALREADY handles `X-RateLimit-Reset` (first value =
-//! seconds) as retry-after when `Retry-After` is absent.
-//! Notable statuses: 422 `SUBSCRIPTION_TOKEN_INVALID` (bad key) / `VALIDATION`,
-//! 403 not granted, 402 `CREDIT_EXHAUSTED`, 429 as above.
+//! seconds) as retry-after when `Retry-After` is absent (official rate-limiting
+//! guide: Brave never sends `Retry-After`).
+//! Notable statuses: 422 `SUBSCRIPTION_TOKEN_INVALID` (bad key) / validation,
+//! 403 `RESOURCE_NOT_ALLOWED` (not granted on plan), 402 `CREDIT_EXHAUSTED` /
+//! `USAGE_LIMIT_EXCEEDED` (not retryable), 429 as above.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -135,27 +140,28 @@ impl BraveProvider {
 /// Validate a Brave search request locally, before any cache/rate-limit/HTTP work.
 ///
 /// Rules (return `Error::InvalidParam` on violation; also used by `search()`):
-/// - `query`: 1..=400 Unicode chars, not all whitespace, at most 50 words
-///   (`query.split_whitespace().count() <= 50`).
+/// - `query`: 1..=600 Unicode chars, not all whitespace, at most 75 words
+///   (`query.split_whitespace().count() <= 75`).
 /// - `count` (when Some): 1..=20 (Brave's maximum is 20, NOT 50 — do NOT call
 ///   `SearchRequest::validate()` for count; it allows 50).
 /// - `offset` (when Some): 0..=9.
-/// - `country` (when Some): length 2 (ISO code) or equals `"ALL"`/`"all"` (case-insensitive).
-/// - `search_lang` (when Some): non-empty, <= 8 chars.
+/// - `country` (when Some): length 2 (ASCII letters, any case — uppercased on
+///   send to match Brave's uppercase enum) or `"ALL"` (case-insensitive).
+/// - `search_lang` (when Some): 2..=8 chars (official: 2+ char language code).
 /// - `safesearch` (when Some): `"off"` | `"moderate"` | `"strict"`.
 /// - `freshness` (when Some): `"pd"` | `"pw"` | `"pm"` | `"py"` OR shape
 ///   `YYYY-MM-DDtoYYYY-MM-DD` (10 chars + "to" + 10 chars, digits and '-' in the
 ///   right places — a simple shape check is fine).
 pub fn validate_request(req: &SearchRequest) -> Result<(), Error> {
     let query_chars = req.query.chars().count();
-    if query_chars == 0 || query_chars > 400 || req.query.trim().is_empty() {
+    if query_chars == 0 || query_chars > 600 || req.query.trim().is_empty() {
         return Err(Error::InvalidParam(
-            "query must be 1..=400 Unicode characters and not all whitespace".into(),
+            "query must be 1..=600 Unicode characters and not all whitespace".into(),
         ));
     }
-    if req.query.split_whitespace().count() > 50 {
+    if req.query.split_whitespace().count() > 75 {
         return Err(Error::InvalidParam(
-            "query must contain at most 50 words".into(),
+            "query must contain at most 75 words".into(),
         ));
     }
     if let Some(c) = req.count {
@@ -181,9 +187,9 @@ pub fn validate_request(req: &SearchRequest) -> Result<(), Error> {
     }
     if let Some(lang) = &req.search_lang {
         let n = lang.chars().count();
-        if n == 0 || n > 8 {
+        if !(2..=8).contains(&n) {
             return Err(Error::InvalidParam(
-                "search_lang must be 1..=8 characters".into(),
+                "search_lang must be 2..=8 characters".into(),
             ));
         }
     }
@@ -222,15 +228,17 @@ fn is_date(s: &str) -> bool {
 impl SearchProvider for BraveProvider {
     async fn search(&self, key: &ApiKey, req: &SearchRequest) -> Result<SearchResponse, Error> {
         validate_request(req)?;
-        let mut query: Vec<(String, String)> = Vec::new();
-        query.push(("q".into(), req.query.clone()));
-        query.push(("result_filter".into(), "web".into()));
-        query.push(("text_decorations".into(), "false".into()));
+        let mut query: Vec<(String, String)> = vec![
+            ("q".into(), req.query.clone()),
+            ("result_filter".into(), "web".into()),
+            ("text_decorations".into(), "false".into()),
+            ("extra_snippets".into(), "true".into()),
+        ];
         if let Some(c) = req.count {
             query.push(("count".into(), c.to_string()));
         }
         if let Some(v) = &req.country {
-            query.push(("country".into(), v.clone()));
+            query.push(("country".into(), v.to_ascii_uppercase()));
         }
         if let Some(v) = &req.search_lang {
             query.push(("search_lang".into(), v.clone()));

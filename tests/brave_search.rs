@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::error::Error;
-use web_search_mcp::provider::brave::BraveProvider;
+use web_search_mcp::provider::brave::{validate_request, BraveProvider};
 use web_search_mcp::provider::{SearchProvider, SearchRequest};
 use web_search_mcp::upstream::{UpstreamClient, UpstreamConfig};
 use wiremock::matchers::{header, method, path, query_param};
@@ -51,6 +51,7 @@ async fn get_with_subscription_token_and_mapping() {
         .and(query_param("count", "5"))
         .and(query_param("result_filter", "web"))
         .and(query_param("text_decorations", "false"))
+        .and(query_param("extra_snippets", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(common::sample_brave_response()))
         .expect(1)
         .mount(&server)
@@ -110,7 +111,7 @@ async fn optional_params_forwarded_and_missing_fields_tolerated() {
         .await;
 
     let mut r = req("q");
-    r.country = Some("CN".into());
+    r.country = Some("cn".into()); // lower-case locally, upper-cased to "CN" upstream
     r.search_lang = Some("zh-hans".into());
     r.freshness = Some("pw".into());
     r.safesearch = Some("strict".into());
@@ -137,8 +138,8 @@ async fn local_validation_rejects_before_any_http_call() {
     let bad = vec![
         req(""),
         req("   "),
-        req(&"x".repeat(401)),
-        req(&"w ".repeat(51)), // 51 words > 50
+        req(&"x".repeat(601)),
+        req(&"w ".repeat(76)), // 76 words > 75
         SearchRequest {
             count: Some(21), // Brave max count is 20
             ..req("ok")
@@ -161,6 +162,10 @@ async fn local_validation_rejects_before_any_http_call() {
         },
         SearchRequest {
             freshness: Some("sometime".into()),
+            ..req("ok")
+        },
+        SearchRequest {
+            search_lang: Some("e".into()), // min 2 chars per official docs
             ..req("ok")
         },
     ];
@@ -191,6 +196,18 @@ async fn local_validation_rejects_before_any_http_call() {
         !matches!(err, Error::InvalidParam(_)),
         "valid params rejected: {err}"
     );
+
+    // Upper boundaries (75 words; 600 Unicode chars) are valid.
+    let boundary_words = SearchRequest {
+        query: "word ".repeat(75).trim().to_string(), // 75 words, 374 chars
+        ..req("ok")
+    };
+    assert!(validate_request(&boundary_words).is_ok());
+    let max_chars = SearchRequest {
+        query: "测".repeat(600),
+        ..req("ok")
+    };
+    assert!(validate_request(&max_chars).is_ok());
 }
 
 #[tokio::test]

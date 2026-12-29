@@ -41,13 +41,13 @@ use crate::tools_common::{into_tool_result, resolve_key, to_structured};
 /// Brave web-search arguments. Field docs become the JSON schema descriptions.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BraveSearchArgs {
-    /// Search query, 1-400 characters and at most 50 words. Supports operators
+    /// Search query, 1-600 characters and at most 75 words. Supports operators
     /// such as `site:example.com`, `"exact phrase"`, `-word`, `filetype:pdf`.
     pub query: String,
     /// Number of results to return, 1-20 (Brave default 20). Maximum is 20.
     pub count: Option<u32>,
-    /// 2-letter country code (e.g. `US`, `CN`, `GB`) or `ALL` to include all
-    /// countries. Brave default is `us`.
+    /// 2-letter country code (e.g. `US`, `CN`, `GB`; case-insensitive) or `ALL`
+    /// to include all countries. Brave default is `US`.
     pub country: Option<String>,
     /// Search language code, e.g. `en`, `zh-hans`, `zh-hant`. Brave default `en`.
     pub search_lang: Option<String>,
@@ -87,7 +87,7 @@ impl BraveTools {
 impl BraveTools {
     /// Search the web with Brave Search. Returns structured results with
     /// `title`, `url`, `snippet` (short description), `summary` (description
-    /// plus extra snippets when available — best for reading), `site_name`,
+    /// plus extra snippets — best for reading), `site_name`,
     /// `site_icon` and `date`. Brave returns no full page body (`content` is
     /// always empty).
     #[tool(name = "web_search")]

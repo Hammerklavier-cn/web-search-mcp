@@ -36,8 +36,12 @@ Notes:
 - `/brave` exposes `web_search` only (Brave has no public web-fetch endpoint).
   Brave tool params: `country`, `search_lang`, `freshness` (`pd`/`pw`/`pm`/`py` or
   `YYYY-MM-DDtoYYYY-MM-DD`), `safesearch`, `offset` (0-9), `count` (**1-20**).
+  Query length limit is 600 characters / 75 words (per official OpenAPI).
   Brave results carry no full page body; `summary` combines `description` with
-  `extra_snippets` for model reading.
+  `extra_snippets` (`extra_snippets=true` requested upstream) for model reading.
+  Retry behavior follows Brave's rate-limit guide: only per-second `RATE_LIMITED`
+  (429) is retried (after the first `X-RateLimit-Reset` value); `QUOTA_LIMITED`
+  (monthly quota), `CREDIT_EXHAUSTED` (402) etc. are not retried.
 
 ## Run
 
@@ -52,8 +56,8 @@ BRAVE_API_KEY=BSA... cargo run --release -- --transport stdio --provider brave
 
 Key flags / env vars: `--cache-enabled` (`WSM_CACHE_ENABLED`, default off),
 `--cache-ttl-secs`, `--search-qps` / `--fetch-qps` (local DeepSeek guards),
-`--brave-search-qps` (`WSM_BRAVE_SEARCH_QPS`, default 20 — Brave quotas depend on
-your plan; set `1` on the Free plan),
+`--brave-search-qps` (`WSM_BRAVE_SEARCH_QPS`, local per-key guard, default 20 —
+Brave's Search plan capacity is 50 req/s; `X-RateLimit-Limit` reports your plan),
 `--request-timeout-secs`, `--max-retries`, `--allowed-host` (`WSM_ALLOWED_HOSTS`),
 `DEEPSEEK_BASE_URL` / `BRAVE_BASE_URL` (override for tests/proxies). See `--help`.
 

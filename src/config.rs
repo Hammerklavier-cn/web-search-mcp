@@ -98,8 +98,9 @@ pub struct Cli {
     #[arg(long, env = "WSM_FETCH_QPS", default_value_t = 25)]
     pub fetch_qps: u32,
 
-    /// Local per-key Brave search QPS guard. Brave quotas are PER PLAN and vary
-    /// (Free plan: 1 QPS; paid plans commonly 20-50 QPS). Set to 1 on the Free plan.
+    /// Local per-key Brave search QPS guard. Official "Search" plan capacity is
+    /// 50 requests/sec (prepaid credits; `X-RateLimit-Limit` header reports your
+    /// plan's actual limit). Default 20 is conservative.
     #[arg(long, env = "WSM_BRAVE_SEARCH_QPS", default_value_t = 20)]
     pub brave_search_qps: u32,
 
