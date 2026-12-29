@@ -1,173 +1,238 @@
 # web-search-mcp
 
-High-performance MCP server for web **search & fetch** providers. Providers:
-DeepSeek ([Search](https://api-docs.deepseek.com/zh-cn/guides/search/) +
-[Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)) and Brave Web Search;
-more can be added behind the provider traits.
+## Overview
 
-- **Multi-tenant HTTP**: the provider is selected by URL path, the API key travels
-  per request in `Authorization: Bearer <key>` and is converted to whatever the
-  upstream expects (Bearer for DeepSeek, `X-Subscription-Token` for Brave). Keys
-  are never stored, logged, or cached in raw form.
-- **Stateless Streamable HTTP** (MCP 2026-07-28, legacy clients compatible) —
-  horizontally scalable, plus a **stdio** mode for local clients.
-- **Rust + tokio + rmcp**: one pooled HTTP/2 client, retry with backoff only on
-  retryable upstream errors, per-key QPS guards, optional short-TTL result cache.
-- **Pure-Rust TLS**: rustls with the [ferritls](https://crates.io/crates/ferritls-rustls)
-  CryptoProvider (AES-NI/SHA-NI accelerated on x86_64, plus `core::simd` vectorization).
-  native-tls/OpenSSL/ring/aws-lc-rs are banned by `deny.toml`.
-- **Toolchain note**: ferritls's `simd` feature uses `portable_simd` (normally
-  nightly-only), enabled on the stable toolchain via `RUSTC_BOOTSTRAP=1` set
-  automatically in `.cargo/config.toml`. `rustls` is built with its
-  `custom-provider` feature so ferritls is provably the only crypto provider.
-  Plain `cargo build` / `cargo test` / `cargo clippy` pick all this up automatically.
+A high-performance [MCP](https://modelcontextprotocol.io/) server written in Rust
+that exposes web **search & fetch** tools backed by upstream search providers.
+Supported providers:
 
-## Endpoints
+- **DeepSeek** ([Search](https://api-docs.deepseek.com/zh-cn/guides/search/) +
+  [Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)) — web search, image
+  search (text-to-image and image-to-image), and page fetch.
+- **Brave Search** — web search (no public fetch endpoint).
 
-| Route | Auth | Upstream | Tools |
-|---|---|---|---|
-| `POST /deepseek` | `Authorization: Bearer <DeepSeek key>` | `api.deepseek.com` | `web_search`, `image_search`, `web_fetch` |
-| `POST /brave` | `Authorization: Bearer <Brave key>` | `api.search.brave.com` | `web_search` |
-| `GET /healthz` | — | liveness probe | — |
+Key characteristics:
 
-Notes:
-- `web_search` on `/deepseek` supports `need_content` (page bodies), `ori_question`
-  and `localization`; `image_search` supports text-to-image and image-to-image.
-- `/brave` exposes `web_search` only (Brave has no public web-fetch endpoint).
-  Brave tool params: `country`, `search_lang`, `freshness` (`pd`/`pw`/`pm`/`py` or
-  `YYYY-MM-DDtoYYYY-MM-DD`), `safesearch`, `offset` (0-9), `count` (**1-20**).
-  Query length limit is 600 characters / 75 words (per official OpenAPI).
-  Brave results carry no full page body; `summary` combines `description` with
-  `extra_snippets` (`extra_snippets=true` requested upstream) for model reading.
-  Retry behavior follows Brave's rate-limit guide: only per-second `RATE_LIMITED`
-  (429) is retried (after the first `X-RateLimit-Reset` value); `QUOTA_LIMITED`
-  (monthly quota), `CREDIT_EXHAUSTED` (402) etc. are not retried.
+- **Multi-tenant HTTP**: provider is selected by URL path (`/deepseek`, `/brave`),
+  and each client supplies its own provider API key per request via
+  `Authorization: Bearer <key>`. The server converts it to whatever the upstream
+  expects (`Bearer` for DeepSeek, `X-Subscription-Token` for Brave). Keys are
+  never persisted, logged, or used raw as cache keys.
+- **Two transports**: stateless **Streamable HTTP** (server-to-server, scalable
+  behind a reverse proxy) and **stdio** (local MCP clients, key from environment).
+- **Performance & resilience**: pooled HTTP/2 client, retries with backoff only
+  on retryable upstream errors, per-key QPS guards, optional short-TTL result
+  cache (off by default).
+- **Pure-Rust TLS**: `rustls` with the
+  [ferritls](https://crates.io/crates/ferritls-rustls) CryptoProvider and embedded
+  `webpki-roots` CA certificates; OpenSSL, native-tls, ring and aws-lc are banned.
 
-## Run
+Deeper reference material:
 
-```bash
-# HTTP (default): keys come from clients, per request
-cargo run --release -- --listen 0.0.0.0:8080 --allowed-host mcp.example.com
+- [docs/configuration.md](docs/configuration.md) — all CLI flags, environment
+  variables, cache/QPS/retry tuning and reverse-proxy notes.
+- [docs/providers.md](docs/providers.md) — tool parameters, result fields, limits,
+  error codes and retry rules for DeepSeek and Brave.
+- [docs/packaging.md](docs/packaging.md) — building and customizing Docker, RPM,
+  DEB and tar.xz packages.
+- [AGENTS.md](AGENTS.md) — architecture, invariants and development/testing guide.
 
-# stdio (local client): provider via --provider, key from env
-DEEPSEEK_API_KEY=sk-... cargo run --release -- --transport stdio --provider deepseek
-BRAVE_API_KEY=BSA... cargo run --release -- --transport stdio --provider brave
-```
+License: **AGPL-3.0-only** (see [LICENSE](LICENSE)).
 
-Key flags / env vars: `--cache-enabled` (`WSM_CACHE_ENABLED`, default off),
-`--cache-ttl-secs`, `--search-qps` / `--fetch-qps` (local DeepSeek guards),
-`--brave-search-qps` (`WSM_BRAVE_SEARCH_QPS`, local per-key guard, default 20 —
-Brave's Search plan capacity is 50 req/s; `X-RateLimit-Limit` reports your plan),
-`--request-timeout-secs`, `--max-retries`, `--allowed-host` (`WSM_ALLOWED_HOSTS`),
-`DEEPSEEK_BASE_URL` / `BRAVE_BASE_URL` (override for tests/proxies). See `--help`.
+## Installation
 
-## Packaging
+This repository does not publish prebuilt binaries to crates.io; install from a
+package you build with the scripts in `scripts/` (or build the binary directly —
+see [Building from source](#building-from-source)).
 
-Self-contained packaging scripts live in `scripts/`. They run without root and
-default to writing artifacts into `dist/` (gitignored), overridable with
-`-o`/`--output-dir`.
+### Linux packages (`.rpm`, `.deb`, `.tar.xz`)
 
-| Target | Script / file | Artifact | Build dependency |
-|---|---|---|---|
-| Docker image | `scripts/build-docker.sh` (`scripts/Dockerfile`) | `web-search-mcp:<version>` tag | `docker` (uses `buildx` when available) |
-| RPM | `scripts/build-rpm.sh` | `web-search-mcp-<ver>-<rel>.<arch>.rpm` | `rpmbuild` (`rpm-build`), Linux |
-| DEB | `scripts/build-deb.sh` | `web-search-mcp_<ver>-<rev>_<arch>.deb` | `dpkg-deb`, Linux |
-| tar.xz | `scripts/build-tar-xz.sh` | `web-search-mcp-<ver>-linux-<arch>.tar.xz` | GNU `tar` + `xz` (Linux or MSYS2) |
-
-Shared options across `build-rpm.sh`, `build-deb.sh` and `build-tar-xz.sh`
-(all support `--help` and `--opt=value`):
-- `--binary <path>`: package an already-built Linux ELF binary (skips cargo).
-- `--target <triple>` / `--features <list>`: source-build options for
-  `cargo build --release --locked` (run from the repo root; non-Linux hosts must
-  pass a Linux `--target` or use `--binary`).
-- `--version <ver>` (default from `Cargo.toml`), `--arch` (`x86_64`/`amd64` or
-  `aarch64`/`arm64`, normalized per format; inferred from `--target` or `x86_64`).
-
-Packaging scripts verify ELF magic and `e_machine` before packaging so a Windows
-`.exe` or wrong-arch binary is rejected. Because TLS is pure Rust with embedded
-`webpki-roots` CA certificates and all compression codecs are pure Rust, a
-`musl` target produces a fully static binary that runs on any Linux distribution:
+Build a package on a Linux machine (or pass `--binary` pointing to a Linux ELF
+binary built elsewhere), then install it:
 
 ```bash
-rustup target add x86_64-unknown-linux-musl
-scripts/build-tar-xz.sh --target x86_64-unknown-linux-musl
-scripts/build-deb.sh --target x86_64-unknown-linux-musl   # static binary -> no Depends line
-scripts/build-rpm.sh --target x86_64-unknown-linux-musl
-scripts/build-docker.sh --tag web-search-mcp:dev
-# Direct Dockerfile usage (context must be repo root):
-docker build -f scripts/Dockerfile -t web-search-mcp:0.1.0 .
+# Build (writes into ./dist/)
+scripts/build-rpm.sh            # or scripts/build-deb.sh / scripts/build-tar-xz.sh
+
+# Install
+sudo dnf install ./dist/web-search-mcp-*.rpm       # Fedora / RHEL / Rocky / Alma
+sudo apt install ./dist/web-search-mcp_*_amd64.deb # Debian / Ubuntu
 ```
 
-Per-format installation notes:
+Packages install `web-search-mcp` with a hardened systemd service and an env file
+(`/etc/sysconfig/web-search-mcp` for RPM, `/etc/default/web-search-mcp` for DEB).
+Default listen address is `127.0.0.1:8080` (loopback only).
 
-- **Docker** (`scripts/Dockerfile`): multi-stage `rust:1-bookworm` →
-  `debian:bookworm-slim`, runs as non-root UID/GID 10001, `ENTRYPOINT` is
-  `/usr/local/bin/web-search-mcp`. Defaults to `WSM_LISTEN=0.0.0.0:8080` (so the
-  container port is reachable) and `HEALTHCHECK` on `/healthz`. No API keys in
-  the image. `docker run --rm -p 8080:8080 web-search-mcp:0.1.0`; for stdio:
-  `docker run --rm -i -e DEEPSEEK_API_KEY web-search-mcp:0.1.0 --transport stdio --provider deepseek`.
-- **RPM**: installs `/usr/bin/web-search-mcp`, hardened unit
-  `/usr/lib/systemd/system/web-search-mcp.service` and `%config(noreplace)`
-  `/etc/sysconfig/web-search-mcp`. Fresh installs only run `systemctl daemon-reload`
-  (RHEL/Fedora convention — not enabled or started automatically); upgrades
-  `try-restart` a running service. Enable explicitly after reviewing config:
-  `sudo systemctl enable --now web-search-mcp`.
-- **DEB**: installs `/usr/bin/web-search-mcp`, unit
-  `/lib/systemd/system/web-search-mcp.service` and `/etc/default/web-search-mcp`
-  (a dpkg conffile). Compressed with `xz` (not `zstd`) for compatibility with
-  older `dpkg`. On a running systemd, `postinst` enables and starts on fresh
-  install and `try-restarts` on upgrade (failures never abort `dpkg`); purge
-  cleans enablement state. `sudo apt install ./dist/web-search-mcp_..._amd64.deb`.
-- **tar.xz**: single top-level dir containing `bin/web-search-mcp`, `README.md`,
-  `LICENSE`, `systemd/web-search-mcp.service`, `config/web-search-mcp.env.example`
-  and an `install.sh` helper. Archives are reproducible (`SOURCE_DATE_EPOCH`
-  supported; fixed uid/gid 0 and 0755/0644 modes). Inside the extracted folder:
-  `sudo ./install.sh` (installs to `/usr/local` + unit in `/etc/systemd/system`),
-  `./install.sh --prefix /opt/wsm --destdir /tmp/stage` for staged installs,
-  `--no-systemd` for binary+docs only. Rewrites `ExecStart=` to match `--prefix`
-  and **never overwrites** an existing `/etc/web-search-mcp/web-search-mcp.env`.
-  It writes files only and never calls `systemctl`.
-
-All packaged systemd units run hardened (`DynamicUser=yes`, `NoNewPrivileges`,
-`ProtectSystem=strict`, `ProtectHome`, kernel/control-group protections, address
-family restriction, empty `CapabilityBoundingSet`, `Restart=on-failure`) with
-`ExecStart` free of `--listen`-style CLI flags so `EnvironmentFile` `WSM_*` values
-take effect. Config files default to `WSM_LISTEN=127.0.0.1:8080` (loopback only);
-to expose remotely set `WSM_LISTEN=0.0.0.0:8080` and `WSM_ALLOWED_HOSTS` for your
-hostname, and never put provider API keys in them (HTTP mode takes keys per
-request via `Authorization: Bearer`). Binding to ports <1024 requires extra
-capabilities or a reverse proxy.
-
-## Development
+For the `.tar.xz` archive (or manual installs to `/usr/local` or another prefix):
 
 ```bash
-cargo test --all-features      # unit + integration (wiremock upstream, rmcp e2e)
-cargo clippy --all-targets --all-features -- -D warnings
-cargo fmt --all
-cargo deny check               # bans / licenses / advisories
+tar -xJf dist/web-search-mcp-0.1.0-linux-x86_64.tar.xz
+cd web-search-mcp-0.1.0-linux-x86_64
+
+sudo ./install.sh                     # installs to /usr/local + systemd unit
+# or install only the binary and docs (no systemd files):
+sudo ./install.sh --no-systemd
+# or just copy/run bin/web-search-mcp directly from anywhere.
 ```
 
-Integration tests for not-yet-implemented parts are `#[ignore]`d with the task
-that owns them; implementers remove the attribute.
+### Docker
 
-## Layout
+Build the image locally with the helper script (context is the repo root):
 
-```
-src/
-├── provider/        # vendor adapters behind unified traits (deepseek.rs, brave.rs)
-├── upstream.rs      # shared reqwest client (POST/GET) + retry policy
-├── tls.rs           # ferritls CryptoProvider installation
-├── credentials.rs   # per-request API keys (redacted, zeroized)
-├── cache.rs         # optional moka result cache, per-key isolation
-├── ratelimit.rs     # per-key token buckets
-├── tools.rs         # DeepSeek MCP tool surface (rmcp macros)
-├── tools_brave.rs   # Brave MCP tool surface (web_search)
-├── server/          # http.rs (/deepseek, /brave), stdio.rs
-└── config.rs        # CLI + env configuration
-tests/               # wiremock + rmcp-client integration tests
-scripts/             # Docker / rpm / deb / tar.xz packaging scripts (see Packaging)
+```bash
+./scripts/build-docker.sh --tag web-search-mcp:0.1.0
+# equivalent to: docker build -f scripts/Dockerfile -t web-search-mcp:0.1.0 .
 ```
 
-## License
+Run it (image defaults to HTTP on `0.0.0.0:8080`, non-root user, `/healthz` healthcheck):
 
-AGPL-3.0-only — see [LICENSE](LICENSE).
+```bash
+docker run --rm -p 8080:8080 web-search-mcp:0.1.0
+```
+
+### From source
+
+On Linux, macOS or Windows with a Rust toolchain installed:
+
+```bash
+cargo install --path . --locked
+```
+
+This places `web-search-mcp` in your Cargo bin directory (`~/.cargo/bin`).
+
+## Usage
+
+### Running the server
+
+**HTTP mode (default)** — multi-tenant; clients send keys per request:
+
+```bash
+web-search-mcp --listen 0.0.0.0:8080
+# or via environment:
+WSM_LISTEN=0.0.0.0:8080 WSM_ALLOWED_HOSTS=mcp.example.com web-search-mcp
+```
+
+**stdio mode** — single provider selected by `--provider`, key from env:
+
+```bash
+DEEPSEEK_API_KEY=sk-... web-search-mcp --transport stdio --provider deepseek
+BRAVE_API_KEY=BSA...    web-search-mcp --transport stdio --provider brave
+```
+
+Common runtime flags (full table in [docs/configuration.md](docs/configuration.md)):
+
+- `--listen <addr>` (`WSM_LISTEN`): HTTP listen address (default `127.0.0.1:8080`).
+- `--allowed-host <host1,host2>` (`WSM_ALLOWED_HOSTS`): extra `Host` header values
+  allowed on MCP endpoints (loopback always allowed). Set this when accessing the
+  server via a public domain name.
+- `--cache-enabled` (`WSM_CACHE_ENABLED=true`): turn on the server-side result
+  cache (off by default). On the CLI `--cache-enabled` is a boolean switch — pass
+  it without a value.
+- Logs go to **stderr** (safe for stdio mode); set `RUST_LOG=debug` to change level.
+
+### HTTP endpoints and authentication
+
+| Route | `Authorization` header | Tools exposed |
+|---|---|---|
+| `POST /deepseek` | `Bearer <DeepSeek API key>` | `web_search`, `image_search`, `web_fetch` |
+| `POST /brave` | `Bearer <Brave API key>` | `web_search` |
+| `GET /healthz` | none required | Liveness probe, returns `200 ok` |
+
+In HTTP mode a missing or malformed `Authorization` header is rejected as an MCP
+invalid-params error without calling the upstream provider. Only terminate TLS
+at a trusted reverse proxy in production: clients' provider keys arrive in the
+`Authorization` header on every request.
+
+### Configuring MCP clients
+
+For a Streamable HTTP client (keys travel with each request):
+
+```json
+{
+  "mcpServers": {
+    "deepseek-search": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/deepseek",
+      "headers": { "Authorization": "Bearer sk-your-deepseek-key" }
+    },
+    "brave-search": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/brave",
+      "headers": { "Authorization": "Bearer BSA-your-brave-key" }
+    }
+  }
+}
+```
+
+For a local stdio client:
+
+```json
+{
+  "mcpServers": {
+    "deepseek-search": {
+      "command": "web-search-mcp",
+      "args": ["--transport", "stdio", "--provider", "deepseek"],
+      "env": { "DEEPSEEK_API_KEY": "sk-your-deepseek-key" }
+    }
+  }
+}
+```
+
+### Quick check with curl
+
+`web-search-mcp` replies to MCP HTTP POSTs with plain JSON (`application/json`).
+This example lists Brave tools without calling Brave upstream:
+
+```bash
+curl -s http://127.0.0.1:8080/healthz
+
+curl -s -X POST http://127.0.0.1:8080/brave \
+  -H "Authorization: Bearer $BRAVE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+To call a tool, use MCP `tools/call` with `params.name` and `params.arguments`
+(for example `{"name":"web_search","arguments":{"query":"rust http2","count":5}}`).
+Full tool parameters, result fields and limits are documented in
+[docs/providers.md](docs/providers.md). Note that `/brave` only provides
+`web_search` and its results do not contain full page bodies (`content` is empty).
+
+### Cache per request
+
+When the server has caching enabled (`--cache-enabled`), every tool accepts an
+optional `use_cache` boolean argument: omitted/`true` reads from and writes to the
+cache (only non-empty successful results are cached), while `use_cache: false`
+forces a fresh upstream call. Cache entries are isolated per provider and per API
+key.
+
+## Building from source
+
+Requirements:
+
+- Stable Rust via `rustup` (MSRV `1.88`; CI uses `stable`).
+- ferritls's `simd` feature uses `core::simd` (`portable_simd`), enabled on stable
+  with `RUSTC_BOOTSTRAP=1`. This is already set in `.cargo/config.toml`, so plain
+  `cargo` commands pick it up automatically — nothing extra to run.
+- No C libraries or OpenSSL development headers are needed.
+
+Build a release binary:
+
+```bash
+cargo build --release --locked
+# Binary at target/release/web-search-mcp (or web-search-mcp.exe on Windows)
+./target/release/web-search-mcp --help
+```
+
+Default features are `deepseek`, `brave`, `http` and `stdio`. To build a smaller
+feature subset, e.g. only Brave over HTTP:
+
+```bash
+cargo build --release --no-default-features --features "brave,http"
+```
+
+To produce packages, run the scripts in `scripts/` (on Linux, or pass `--binary`
+for prebuilt Linux binaries). See [docs/packaging.md](docs/packaging.md) and each
+script's `--help` for details. Developer workflows (tests, clippy, feature matrix,
+cargo-deny and contribution conventions) live in [AGENTS.md](AGENTS.md).
