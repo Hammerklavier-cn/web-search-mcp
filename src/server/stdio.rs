@@ -38,5 +38,23 @@ pub async fn serve(
                 Err("binary built without the `deepseek` feature".into())
             }
         }
+        ProviderKind::Brave => {
+            #[cfg(feature = "brave")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_brave::BraveTools;
+
+                let tools = BraveTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "brave"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `brave` feature".into())
+            }
+        }
     }
 }

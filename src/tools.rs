@@ -128,19 +128,28 @@ impl DeepSeekTools {
     /// HTTP: `Authorization: Bearer <key>` from the request parts injected by
     /// the streamable HTTP transport. stdio: the static env key.
     fn resolve_key(&self, ctx: &RequestContext<RoleServer>) -> Result<ApiKey, Error> {
-        if let Some(parts) = ctx.extensions.get::<http::request::Parts>() {
-            if let Some(value) = parts.headers.get(http::header::AUTHORIZATION) {
-                if let Some(key) = ApiKey::from_bearer_header(value.to_str().unwrap_or("")) {
-                    return Ok(key);
-                }
-            }
-        }
-        self.static_key.clone().ok_or(Error::MissingCredentials)
+        resolve_key(&self.static_key, ctx)
     }
 }
 
+/// Shared key resolution for provider tool handlers (HTTP Bearer header, else
+/// the static stdio key).
+pub(crate) fn resolve_key(
+    static_key: &Option<ApiKey>,
+    ctx: &RequestContext<RoleServer>,
+) -> Result<ApiKey, Error> {
+    if let Some(parts) = ctx.extensions.get::<http::request::Parts>() {
+        if let Some(value) = parts.headers.get(http::header::AUTHORIZATION) {
+            if let Some(key) = ApiKey::from_bearer_header(value.to_str().unwrap_or("")) {
+                return Ok(key);
+            }
+        }
+    }
+    static_key.clone().ok_or(Error::MissingCredentials)
+}
+
 /// Map crate errors onto MCP failure modes (see module docs, step 6).
-fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
+pub(crate) fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
     match e {
         Error::InvalidParam(msg) => Err(ErrorData::invalid_params(msg, None)),
         Error::MissingCredentials => Err(ErrorData::invalid_params(e.to_string(), None)),
@@ -151,7 +160,7 @@ fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
 }
 
 /// Serialize a provider response into a structured MCP tool result.
-fn to_structured<T: serde::Serialize>(resp: &T) -> Result<CallToolResult, ErrorData> {
+pub(crate) fn to_structured<T: serde::Serialize>(resp: &T) -> Result<CallToolResult, ErrorData> {
     let value =
         serde_json::to_value(resp).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
     Ok(CallToolResult::structured(value))
@@ -180,6 +189,11 @@ impl DeepSeekTools {
             localization: args.localization,
             need_content: args.need_content,
             use_cache: args.use_cache,
+            country: None,
+            search_lang: None,
+            freshness: None,
+            safesearch: None,
+            offset: None,
         };
         if let Err(e) = req.validate() {
             return into_tool_result(e);

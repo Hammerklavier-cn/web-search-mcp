@@ -24,7 +24,7 @@ pub enum Transport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProviderKind {
     Deepseek,
-    // Brave, // M3
+    Brave,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -58,6 +58,18 @@ pub struct Cli {
     )]
     pub deepseek_base_url: String,
 
+    /// Brave Search API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "BRAVE_API_KEY", hide_env_values = true)]
+    pub brave_api_key: Option<String>,
+
+    /// Brave Search API base URL (override for tests/proxies).
+    #[arg(
+        long,
+        env = "BRAVE_BASE_URL",
+        default_value = "https://api.search.brave.com"
+    )]
+    pub brave_base_url: String,
+
     /// Enable the result cache (default off).
     #[arg(long, env = "WSM_CACHE_ENABLED", default_value_t = false)]
     pub cache_enabled: bool,
@@ -86,6 +98,11 @@ pub struct Cli {
     #[arg(long, env = "WSM_FETCH_QPS", default_value_t = 25)]
     pub fetch_qps: u32,
 
+    /// Local per-key Brave search QPS guard. Brave quotas are PER PLAN and vary
+    /// (Free plan: 1 QPS; paid plans commonly 20-50 QPS). Set to 1 on the Free plan.
+    #[arg(long, env = "WSM_BRAVE_SEARCH_QPS", default_value_t = 20)]
+    pub brave_search_qps: u32,
+
     /// Maximum concurrent in-flight MCP requests (HTTP mode backpressure).
     #[arg(long, env = "WSM_MAX_CONCURRENCY", default_value_t = 512)]
     pub max_concurrency: usize,
@@ -106,10 +123,12 @@ pub struct Cli {
 pub struct AppConfig {
     pub listen: SocketAddr,
     pub deepseek_base_url: String,
+    pub brave_base_url: String,
     pub upstream: UpstreamConfig,
     pub cache: CacheConfig,
     pub search_qps: u32,
     pub fetch_qps: u32,
+    pub brave_search_qps: u32,
     pub max_concurrency: usize,
     /// Extra allowed Host values (loopback is always allowed by the server).
     pub allowed_hosts: Vec<String>,
@@ -120,6 +139,7 @@ impl AppConfig {
         Self {
             listen: cli.listen,
             deepseek_base_url: cli.deepseek_base_url.trim_end_matches('/').to_string(),
+            brave_base_url: cli.brave_base_url.trim_end_matches('/').to_string(),
             upstream: UpstreamConfig {
                 request_timeout: Duration::from_secs(cli.request_timeout_secs),
                 max_retries: cli.max_retries,
@@ -132,6 +152,7 @@ impl AppConfig {
             },
             search_qps: cli.search_qps,
             fetch_qps: cli.fetch_qps,
+            brave_search_qps: cli.brave_search_qps,
             max_concurrency: cli.max_concurrency,
             allowed_hosts: cli.allowed_hosts.clone(),
         }

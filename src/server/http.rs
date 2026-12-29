@@ -29,12 +29,16 @@ use crate::context::AppContext;
 /// ephemeral port and spawn the server themselves.
 pub fn router(ctx: Arc<AppContext>) -> axum::Router {
     let cfg = ctx.cfg.clone();
-    let allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+    let allowed_hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"]
         .into_iter()
         .map(str::to_owned)
-        .chain(cfg.allowed_hosts.iter().cloned());
+        .chain(cfg.allowed_hosts.iter().cloned())
+        .collect();
 
     let mut app = axum::Router::new().route("/healthz", axum::routing::get(|| async { "ok" }));
+
+    // Provider selected by URL path (`/deepseek`, `/brave`). Each route gets its
+    // own stateless StreamableHttpService and tool set; all share AppContext.
 
     #[cfg(feature = "deepseek")]
     {
@@ -43,26 +47,43 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
             StreamableHttpServerConfig, StreamableHttpService,
         };
 
-        use crate::tools::DeepSeekTools;
-
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
             .with_max_request_body_bytes(48 * 1024 * 1024)
-            .with_allowed_hosts(allowed_hosts);
+            .with_allowed_hosts(allowed_hosts.clone());
         let tools_ctx = ctx.clone();
         let service = StreamableHttpService::new(
-            move || Ok(DeepSeekTools::new(tools_ctx.clone(), None)),
+            move || Ok(crate::tools::DeepSeekTools::new(tools_ctx.clone(), None)),
             Arc::new(LocalSessionManager::default()),
             config,
         );
         app = app.route_service("/deepseek", service);
     }
 
-    #[cfg(not(feature = "deepseek"))]
+    #[cfg(feature = "brave")]
     {
-        let _ = allowed_hosts;
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_brave::BraveTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        app = app.route_service("/brave", service);
     }
+
+    #[cfg(not(feature = "deepseek"))]
+    let _ = &allowed_hosts;
 
     app.layer(tower::limit::ConcurrencyLimitLayer::new(
         cfg.max_concurrency,

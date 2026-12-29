@@ -7,6 +7,7 @@
 //! Vendor-specific quality signals (DeepSeek `rerank_score`, `authority`, ...)
 //! are preserved as optional fields so clients can use them when present.
 
+pub mod brave;
 pub mod deepseek;
 
 use async_trait::async_trait;
@@ -39,6 +40,19 @@ pub struct SearchRequest {
     pub need_content: bool,
     /// Per-request cache opt-in/out; `None` = server default. See `cache.rs`.
     pub use_cache: Option<bool>,
+    // ---- Optional provider-specific parameters (Brave; DeepSeek ignores) ----
+    /// Brave `country`: 2-letter ISO 3166-1 alpha-2 code or `ALL` (Brave default `us`).
+    /// DeepSeek ignores this (use `site:`/`lang:` query operators there).
+    pub country: Option<String>,
+    /// Brave `search_lang`: language code such as `en`, `zh-hans` (Brave default `en`).
+    pub search_lang: Option<String>,
+    /// Brave `freshness`: `pd` (24h), `pw` (7d), `pm` (31d), `py` (365d) or a date
+    /// range `YYYY-MM-DDtoYYYY-MM-DD`. DeepSeek ignores this.
+    pub freshness: Option<String>,
+    /// Brave `safesearch`: `off` | `moderate` (default) | `strict`. DeepSeek ignores.
+    pub safesearch: Option<String>,
+    /// Brave `offset`: zero-based page index 0..=9 (for pagination with `count`).
+    pub offset: Option<u32>,
 }
 
 /// One text-search result.
@@ -348,6 +362,11 @@ mod tests {
             localization: None,
             need_content: false,
             use_cache: None,
+            country: None,
+            search_lang: None,
+            freshness: None,
+            safesearch: None,
+            offset: None,
         }
     }
 

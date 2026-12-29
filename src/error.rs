@@ -1,12 +1,16 @@
 //! Error types shared across the crate, plus upstream error parsing.
 //!
 //! Contract for implementers:
-//! - Upstream providers (DeepSeek, ...) return OpenAI-compatible error bodies:
+//! - DeepSeek (OpenAI-compatible) error bodies:
 //!   `{"error": {"message": "...", "type": "...", "param": null, "code": "..."}}`.
-//!   [`Error::from_upstream`] parses that shape and falls back to a truncated
-//!   raw-body message when the body is not JSON.
+//!   Brave error bodies:
+//!   `{"type":"ErrorResponse","error":{"id","status":422,"code":"SUBSCRIPTION_TOKEN_INVALID","detail":"..."},"time":0}`.
+//!   [`Error::from_upstream`] parses both shapes (message prefers `message`,
+//!   then `detail`) and falls back to a truncated raw-body message otherwise.
 //! - Retry policy (DeepSeek docs): HTTP 408 / 429 / 5xx and transport/timeout
 //!   errors are retryable; all other 4xx are NOT retryable. See [`Error::is_retryable`].
+//!   Brave-specific overrides: code `RATE_LIMITED` (429) IS retryable (after
+//!   X-RateLimit-Reset seconds), code `QUOTA_LIMITED` (429, monthly quota) is NOT.
 //! - Error messages must NEVER contain the API key.
 
 use std::time::Duration;
@@ -21,18 +25,21 @@ pub enum Error {
     InvalidParam(String),
 
     /// No API key available for this request.
-    #[error("missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY (stdio)")]
+    #[error("missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY / BRAVE_API_KEY (stdio)")]
     MissingCredentials,
 
     /// Upstream returned a non-2xx HTTP status.
     #[error("upstream HTTP {status}: {message}")]
     Upstream {
         status: u16,
-        /// Provider error code, e.g. `invalid_request_error`, `not_found_error`.
+        /// Provider error code, e.g. `invalid_request_error` or Brave's `RATE_LIMITED`.
         code: Option<String>,
         message: String,
-        /// Parsed `Retry-After` header (seconds form), if present.
+        /// Parsed `Retry-After` or `X-RateLimit-Reset` (seconds), if present.
         retry_after: Option<Duration>,
+        /// Explicit retry decision when status alone is ambiguous (e.g. Brave's
+        /// 429 `QUOTA_LIMITED` vs `RATE_LIMITED`). `None` = decide by status.
+        retryable: Option<bool>,
     },
 
     /// Network/transport failure while talking to the upstream.
@@ -59,7 +66,14 @@ impl Error {
     /// (402 means "top up the account", 401 means "fix the key" — retrying is useless).
     pub fn is_retryable(&self) -> bool {
         match self {
-            Error::Upstream { status, .. } => matches!(status, 408 | 429) || *status >= 500,
+            Error::Upstream {
+                status, retryable, ..
+            } => {
+                if let Some(explicit) = retryable {
+                    return *explicit;
+                }
+                matches!(status, 408 | 429) || *status >= 500
+            }
             Error::Transport(_) | Error::Timeout => true,
             _ => false,
         }
@@ -79,6 +93,7 @@ impl Error {
         #[derive(serde::Deserialize)]
         struct Inner {
             message: Option<String>,
+            detail: Option<String>,
             code: Option<String>,
         }
 
@@ -87,7 +102,10 @@ impl Error {
             .and_then(|b| b.error);
         let (message, code) = match parsed {
             Some(inner) => (
-                inner.message.unwrap_or_else(|| format!("HTTP {status}")),
+                inner
+                    .message
+                    .or(inner.detail)
+                    .unwrap_or_else(|| format!("HTTP {status}")),
                 inner.code,
             ),
             None => {
@@ -96,11 +114,19 @@ impl Error {
                 (format!("HTTP {status}: {truncated}"), None)
             }
         };
+        // Brave: 429 RATE_LIMITED is per-second (retry after reset); 429 QUOTA_LIMITED
+        // is the monthly quota and will not clear (never retry).
+        let retryable = match code.as_deref() {
+            Some("RATE_LIMITED") => Some(true),
+            Some("QUOTA_LIMITED") => Some(false),
+            _ => None,
+        };
         Error::Upstream {
             status,
             code,
             message,
             retry_after,
+            retryable,
         }
     }
 }
@@ -123,6 +149,36 @@ mod tests {
                 assert_eq!(status, 400);
                 assert_eq!(code.as_deref(), Some("invalid_request_error"));
                 assert_eq!(message, "'count' must be between 1 and 50");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_brave_error_body_and_retry_semantics() {
+        let rate = br#"{"type":"ErrorResponse","error":{"id":"x","status":429,"code":"RATE_LIMITED","detail":"Too many requests"},"time":0}"#;
+        assert!(Error::from_upstream(429, None, rate).is_retryable());
+        let body = String::from_utf8_lossy(rate);
+        assert!(body.contains("Too many requests"));
+
+        let quota = br#"{"type":"ErrorResponse","error":{"id":"x","status":429,"code":"QUOTA_LIMITED","detail":"Monthly quota exceeded"},"time":0}"#;
+        let err = Error::from_upstream(429, Some(Duration::from_secs(1)), quota);
+        assert!(!err.is_retryable(), "QUOTA_LIMITED must not be retried");
+        assert_eq!(err.to_string(), "upstream HTTP 429: Monthly quota exceeded");
+
+        let bad_key = br#"{"type":"ErrorResponse","error":{"id":"x","status":422,"code":"SUBSCRIPTION_TOKEN_INVALID","detail":"Invalid subscription token"},"time":0}"#;
+        let err = Error::from_upstream(422, None, bad_key);
+        assert!(!err.is_retryable());
+        match err {
+            Error::Upstream {
+                status,
+                code,
+                message,
+                ..
+            } => {
+                assert_eq!(status, 422);
+                assert_eq!(code.as_deref(), Some("SUBSCRIPTION_TOKEN_INVALID"));
+                assert_eq!(message, "Invalid subscription token");
             }
             other => panic!("unexpected: {other:?}"),
         }

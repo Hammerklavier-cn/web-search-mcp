@@ -130,9 +130,42 @@ impl UpstreamClient {
         key: &ApiKey,
         body: &B,
     ) -> Result<R, Error> {
+        self.execute(url, || {
+            self.http
+                .post(url)
+                .header("Authorization", format!("Bearer {}", key.secret()))
+                .json(body)
+        })
+        .await
+    }
+
+    /// GET with query parameters and a custom API-key header (Brave uses
+    /// `X-Subscription-Token` instead of Bearer). Same retry policy as POST.
+    pub async fn get_json<R: DeserializeOwned>(
+        &self,
+        url: &str,
+        header_name: reqwest::header::HeaderName,
+        header_value: &str,
+        query: &[(String, String)],
+    ) -> Result<R, Error> {
+        self.execute(url, || {
+            self.http
+                .get(url)
+                .header(header_name.clone(), header_value)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .query(query)
+        })
+        .await
+    }
+
+    /// Shared retry loop around a closure that builds a fresh request per attempt.
+    async fn execute<R: DeserializeOwned, F>(&self, url: &str, build: F) -> Result<R, Error>
+    where
+        F: Fn() -> reqwest::RequestBuilder,
+    {
         let mut attempt: u32 = 0;
         loop {
-            let err = match self.post_once(url, key, body, attempt).await {
+            let err = match self.send_once(url, build(), attempt).await {
                 Ok(resp) => return Ok(resp),
                 Err(err) => err,
             };
@@ -169,28 +202,20 @@ impl UpstreamClient {
         }
     }
 
-    /// Perform a single POST attempt. Never logs the API key or bodies.
-    async fn post_once<B: Serialize + ?Sized, R: DeserializeOwned>(
+    /// Perform a single attempt from the given request builder. Never logs the API key or bodies.
+    async fn send_once<R: DeserializeOwned>(
         &self,
         url: &str,
-        key: &ApiKey,
-        body: &B,
+        request: reqwest::RequestBuilder,
         attempt: u32,
     ) -> Result<R, Error> {
-        debug!(method = "POST", url, attempt, "sending upstream request");
+        debug!(method = "request", url, attempt, "sending upstream request");
 
-        let response = self
-            .http
-            .post(url)
-            .header("Authorization", format!("Bearer {}", key.secret()))
-            .json(body)
-            .send()
-            .await
-            .map_err(map_reqwest_error)?;
+        let response = request.send().await.map_err(map_reqwest_error)?;
 
         let status = response.status();
         debug!(
-            method = "POST",
+            method = "request",
             url,
             status = status.as_u16(),
             attempt,
@@ -198,12 +223,24 @@ impl UpstreamClient {
         );
 
         if !status.is_success() {
+            // DeepSeek sends `Retry-After` (seconds). Brave sends NO Retry-After;
+            // it sends `X-RateLimit-Reset: 1, 1419704` where the FIRST value is
+            // seconds until the per-second window resets.
             let retry_after = response
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
-                .map(Duration::from_secs);
+                .map(Duration::from_secs)
+                .or_else(|| {
+                    response
+                        .headers()
+                        .get("x-ratelimit-reset")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.split(',').next())
+                        .and_then(|first| first.trim().parse::<u64>().ok())
+                        .map(Duration::from_secs)
+                });
             let bytes = response.bytes().await.map_err(map_reqwest_error)?;
             return Err(Error::from_upstream(status.as_u16(), retry_after, &bytes));
         }

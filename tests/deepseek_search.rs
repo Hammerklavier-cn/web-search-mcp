@@ -26,6 +26,11 @@ fn req(query: &str) -> SearchRequest {
         localization: None,
         need_content: false,
         use_cache: None,
+        country: None,
+        search_lang: None,
+        freshness: None,
+        safesearch: None,
+        offset: None,
     }
 }
 

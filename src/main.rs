@@ -35,7 +35,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Transport::Stdio => {
             #[cfg(feature = "stdio")]
             {
-                let key = cli.deepseek_api_key.map(ApiKey::new);
+                use web_search_mcp::config::ProviderKind;
+                let key = match cli.provider {
+                    ProviderKind::Deepseek => cli.deepseek_api_key.map(ApiKey::new),
+                    ProviderKind::Brave => cli.brave_api_key.map(ApiKey::new),
+                };
                 web_search_mcp::server::stdio::serve(ctx, cli.provider, key).await?;
             }
             #[cfg(not(feature = "stdio"))]

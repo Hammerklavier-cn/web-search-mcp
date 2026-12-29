@@ -91,6 +91,34 @@ pub fn sample_image_response() -> Value {
     })
 }
 
+pub const BRAVE_SEARCH_PATH: &str = "/res/v1/web/search";
+
+/// Sample Brave Web Search response (fields per Brave OpenAPI docs).
+pub fn sample_brave_response() -> Value {
+    json!({
+        "type": "search",
+        "query": {"original": "rust async", "more_results_available": true},
+        "web": {
+            "type": "search",
+            "results": [{
+                "title": "Asynchronous programming in Rust",
+                "url": "https://rust-lang.github.io/async-book/",
+                "description": "Learn <strong>async</strong> Rust from the official book.",
+                "age": "3 days ago",
+                "page_age": "2026-12-26",
+                "language": "en",
+                "profile": {
+                    "name": "Rust Async Book",
+                    "long_name": "The Asynchronous Rust Book",
+                    "url": "https://rust-lang.github.io",
+                    "img": "https://rust-lang.github.io/favicon.png"
+                },
+                "extra_snippets": ["Futures, tasks, executors and async/await explained."]
+            }]
+        }
+    })
+}
+
 pub fn sample_fetch_response() -> Value {
     json!({
         "title": "Example article",
