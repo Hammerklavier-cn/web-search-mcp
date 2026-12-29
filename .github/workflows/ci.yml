@@ -28,7 +28,9 @@ jobs:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -38,7 +40,7 @@ jobs:
     name: check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -51,7 +53,9 @@ jobs:
     name: clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -66,7 +70,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-features
@@ -75,7 +81,9 @@ jobs:
     name: packaging smoke (linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - name: Install packaging tools
         run: |
           sudo apt-get update
@@ -159,7 +167,9 @@ jobs:
     name: packaging smoke (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -216,7 +226,9 @@ jobs:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
@@ -238,7 +250,9 @@ jobs:
       docker_image: ${{ steps.meta.outputs.docker_image }}
       source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
       - name: Resolve and validate release tag, version and image name
@@ -401,7 +415,9 @@ jobs:
       RUSTFLAGS: ${{ matrix.rustflags }}
       RUSTC_BOOTSTRAP: "1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -523,7 +539,9 @@ jobs:
             variant: x86-64-v4
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -701,7 +719,9 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
 
       - name: Download baseline amd64 musl archive
         uses: actions/download-artifact@v7
