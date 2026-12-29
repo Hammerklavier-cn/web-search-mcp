@@ -19,7 +19,24 @@ pub async fn serve(
     provider: ProviderKind,
     key: Option<ApiKey>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // TODO(M1 server task): implement per the module contract.
-    let _ = (ctx, provider, key);
-    todo!("stdio serve")
+    match provider {
+        ProviderKind::Deepseek => {
+            #[cfg(feature = "deepseek")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools::DeepSeekTools;
+
+                let tools = DeepSeekTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "deepseek"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `deepseek` feature".into())
+            }
+        }
+    }
 }

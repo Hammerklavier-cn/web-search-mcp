@@ -30,10 +30,14 @@ use rmcp::{tool, tool_handler, tool_router, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::cache::{params_fingerprint, should_use_cache, CachedResponse};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
 use crate::error::Error;
-use crate::provider::ImageRegion;
+use crate::provider::{
+    FetchProvider, FetchRequest, ImageQuery, ImageRegion, ImageSearchMode, ImageSearchProvider,
+    ImageSearchRequest, SearchProvider, SearchRequest,
+};
 
 /// Search query arguments. Field docs become the JSON schema descriptions.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -105,7 +109,6 @@ pub struct ImageSearchArgs {
 /// DeepSeek tool handler. Cloned per request by the stateless service factory;
 /// all shared state lives in [`AppContext`].
 #[derive(Clone)]
-#[allow(dead_code)] // TODO(M1 server task): remove when implemented
 pub struct DeepSeekTools {
     ctx: Arc<AppContext>,
     /// Static key for stdio mode; `None` in HTTP mode (key comes per request).
@@ -124,7 +127,6 @@ impl DeepSeekTools {
 
     /// HTTP: `Authorization: Bearer <key>` from the request parts injected by
     /// the streamable HTTP transport. stdio: the static env key.
-    #[allow(dead_code)] // TODO(M1 server task): remove when implemented
     fn resolve_key(&self, ctx: &RequestContext<RoleServer>) -> Result<ApiKey, Error> {
         if let Some(parts) = ctx.extensions.get::<http::request::Parts>() {
             if let Some(value) = parts.headers.get(http::header::AUTHORIZATION) {
@@ -138,7 +140,6 @@ impl DeepSeekTools {
 }
 
 /// Map crate errors onto MCP failure modes (see module docs, step 6).
-#[allow(dead_code)] // TODO(M1 server task): remove when implemented
 fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
     match e {
         Error::InvalidParam(msg) => Err(ErrorData::invalid_params(msg, None)),
@@ -147,6 +148,13 @@ fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
             serde_json::json!({ "message": other.to_string() }),
         )),
     }
+}
+
+/// Serialize a provider response into a structured MCP tool result.
+fn to_structured<T: serde::Serialize>(resp: &T) -> Result<CallToolResult, ErrorData> {
+    let value =
+        serde_json::to_value(resp).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+    Ok(CallToolResult::structured(value))
 }
 
 #[tool_router]
@@ -161,9 +169,44 @@ impl DeepSeekTools {
         Parameters(args): Parameters<WebSearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        // TODO(M1 server task): implement per the module contract.
-        let _ = (args, ctx);
-        todo!("web_search handler")
+        let key = match self.resolve_key(&ctx) {
+            Ok(k) => k,
+            Err(e) => return into_tool_result(e),
+        };
+        let req = SearchRequest {
+            query: args.query,
+            count: args.count,
+            ori_question: args.ori_question,
+            localization: args.localization,
+            need_content: args.need_content,
+            use_cache: args.use_cache,
+        };
+        if let Err(e) = req.validate() {
+            return into_tool_result(e);
+        }
+        if let Err(e) = self.ctx.search_limiter.acquire(&key).await {
+            return into_tool_result(e);
+        }
+        let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
+        let fp = params_fingerprint(&req);
+        if use_cache {
+            if let Some(CachedResponse::Search(resp)) =
+                self.ctx.cache.get("deepseek", &key, &fp).await
+            {
+                return to_structured(&resp);
+            }
+        }
+        let resp = match self.ctx.deepseek.search(&key, &req).await {
+            Ok(resp) => resp,
+            Err(e) => return into_tool_result(e),
+        };
+        if use_cache && !resp.results.is_empty() {
+            self.ctx
+                .cache
+                .insert("deepseek", &key, &fp, CachedResponse::Search(resp.clone()))
+                .await;
+        }
+        to_structured(&resp)
     }
 
     /// Search images with DeepSeek: `text_to_image` (by query) or
@@ -176,9 +219,59 @@ impl DeepSeekTools {
         Parameters(args): Parameters<ImageSearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        // TODO(M1 server task): implement per the module contract.
-        let _ = (args, ctx);
-        todo!("image_search handler")
+        let key = match self.resolve_key(&ctx) {
+            Ok(k) => k,
+            Err(e) => return into_tool_result(e),
+        };
+        let mode = match args.mode {
+            ImageSearchModeArg::TextToImage => ImageSearchMode::TextToImage,
+            ImageSearchModeArg::ImageToImage => ImageSearchMode::ImageToImage,
+        };
+        let image = if args.image_url.is_some() || args.image_base64.is_some() {
+            Some(ImageQuery {
+                url: args.image_url,
+                base64: args.image_base64,
+                region: args.region,
+            })
+        } else {
+            None
+        };
+        let req = ImageSearchRequest {
+            mode,
+            query: args.query,
+            image,
+            count: args.count,
+            ori_question: args.ori_question,
+            localization: args.localization,
+            need_content: args.need_content,
+            use_cache: args.use_cache,
+        };
+        if let Err(e) = req.validate() {
+            return into_tool_result(e);
+        }
+        if let Err(e) = self.ctx.search_limiter.acquire(&key).await {
+            return into_tool_result(e);
+        }
+        let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
+        let fp = params_fingerprint(&req);
+        if use_cache {
+            if let Some(CachedResponse::Image(resp)) =
+                self.ctx.cache.get("deepseek", &key, &fp).await
+            {
+                return to_structured(&resp);
+            }
+        }
+        let resp = match self.ctx.deepseek.image_search(&key, &req).await {
+            Ok(resp) => resp,
+            Err(e) => return into_tool_result(e),
+        };
+        if use_cache && !resp.results.is_empty() {
+            self.ctx
+                .cache
+                .insert("deepseek", &key, &fp, CachedResponse::Image(resp.clone()))
+                .await;
+        }
+        to_structured(&resp)
     }
 
     /// Fetch a web page with DeepSeek and return its title and body as
@@ -189,9 +282,40 @@ impl DeepSeekTools {
         Parameters(args): Parameters<WebFetchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        // TODO(M1 server task): implement per the module contract.
-        let _ = (args, ctx);
-        todo!("web_fetch handler")
+        let key = match self.resolve_key(&ctx) {
+            Ok(k) => k,
+            Err(e) => return into_tool_result(e),
+        };
+        let req = FetchRequest {
+            url: args.url,
+            use_cache: args.use_cache,
+        };
+        if let Err(e) = req.validate() {
+            return into_tool_result(e);
+        }
+        if let Err(e) = self.ctx.fetch_limiter.acquire(&key).await {
+            return into_tool_result(e);
+        }
+        let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
+        let fp = params_fingerprint(&req);
+        if use_cache {
+            if let Some(CachedResponse::Fetch(resp)) =
+                self.ctx.cache.get("deepseek", &key, &fp).await
+            {
+                return to_structured(&resp);
+            }
+        }
+        let resp = match self.ctx.deepseek.fetch(&key, &req).await {
+            Ok(resp) => resp,
+            Err(e) => return into_tool_result(e),
+        };
+        if use_cache && !resp.content.is_empty() {
+            self.ctx
+                .cache
+                .insert("deepseek", &key, &fp, CachedResponse::Fetch(resp.clone()))
+                .await;
+        }
+        to_structured(&resp)
     }
 }
 

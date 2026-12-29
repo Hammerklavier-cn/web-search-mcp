@@ -12,8 +12,13 @@ High-performance MCP server for web **search & fetch** providers. DeepSeek first
 - **Rust + tokio + rmcp**: one pooled HTTP/2 client, retry with backoff only on
   retryable upstream errors, per-key QPS guards, optional short-TTL result cache.
 - **Pure-Rust TLS**: rustls with the [ferritls](https://crates.io/crates/ferritls-rustls)
-  CryptoProvider (AES-NI/SHA-NI accelerated on x86_64). native-tls/OpenSSL/ring/aws-lc-rs
-  are banned by `deny.toml`.
+  CryptoProvider (AES-NI/SHA-NI accelerated on x86_64, plus `core::simd` vectorization).
+  native-tls/OpenSSL/ring/aws-lc-rs are banned by `deny.toml`.
+- **Toolchain note**: ferritls's `simd` feature uses `portable_simd` (normally
+  nightly-only), enabled on the stable toolchain via `RUSTC_BOOTSTRAP=1` set
+  automatically in `.cargo/config.toml`. `rustls` is built with its
+  `custom-provider` feature so ferritls is provably the only crypto provider.
+  Plain `cargo build` / `cargo test` / `cargo clippy` pick all this up automatically.
 
 ## Endpoints
 

@@ -28,14 +28,56 @@ use crate::context::AppContext;
 /// Build the axum router. Exposed separately so integration tests can bind an
 /// ephemeral port and spawn the server themselves.
 pub fn router(ctx: Arc<AppContext>) -> axum::Router {
-    // TODO(M1 server task): build per the module contract.
-    let _ = ctx;
-    todo!("HTTP router")
+    let cfg = ctx.cfg.clone();
+    let allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(cfg.allowed_hosts.iter().cloned());
+
+    let mut app = axum::Router::new().route("/healthz", axum::routing::get(|| async { "ok" }));
+
+    #[cfg(feature = "deepseek")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        use crate::tools::DeepSeekTools;
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(48 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts);
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(DeepSeekTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        app = app.route_service("/deepseek", service);
+    }
+
+    #[cfg(not(feature = "deepseek"))]
+    {
+        let _ = allowed_hosts;
+    }
+
+    app.layer(tower::limit::ConcurrencyLimitLayer::new(
+        cfg.max_concurrency,
+    ))
+    .layer(tower_http::trace::TraceLayer::new_for_http())
 }
 
 /// Bind `ctx.cfg.listen` and serve until shutdown.
 pub async fn serve(ctx: Arc<AppContext>) -> Result<(), std::io::Error> {
-    // TODO(M1 server task): bind + axum::serve with graceful shutdown.
-    let _ = ctx;
-    todo!("HTTP serve")
+    let listener = tokio::net::TcpListener::bind(ctx.cfg.listen).await?;
+    tracing::info!(addr = %listener.local_addr()?, "web-search-mcp HTTP listening");
+    let router = router(ctx);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
 }

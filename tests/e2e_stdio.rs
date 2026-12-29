@@ -12,7 +12,6 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
-#[ignore = "M1 server task: stdio transport"]
 async fn stdio_search_with_env_key() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))

@@ -14,7 +14,6 @@ fn call(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
 }
 
 #[tokio::test]
-#[ignore = "M1 server task: tools + HTTP transport"]
 async fn list_tools_and_web_search() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
@@ -51,7 +50,6 @@ async fn list_tools_and_web_search() {
 }
 
 #[tokio::test]
-#[ignore = "M1 server task: tools + HTTP transport"]
 async fn missing_key_is_rejected() {
     let upstream = MockServer::start().await;
     let ctx = common::test_ctx(&upstream.uri());
@@ -68,7 +66,6 @@ async fn missing_key_is_rejected() {
 }
 
 #[tokio::test]
-#[ignore = "M1 server task: tools + HTTP transport"]
 async fn web_fetch_roundtrip() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
@@ -94,7 +91,6 @@ async fn web_fetch_roundtrip() {
 }
 
 #[tokio::test]
-#[ignore = "M1 server task: tools + HTTP transport"]
 async fn image_search_roundtrip() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
@@ -126,7 +122,6 @@ async fn image_search_roundtrip() {
 }
 
 #[tokio::test]
-#[ignore = "M1 server task: tools + HTTP transport"]
 async fn upstream_failure_is_tool_error() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
