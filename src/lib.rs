@@ -17,6 +17,7 @@ pub mod error;
 pub mod provider;
 pub mod ratelimit;
 pub mod tls;
+pub(crate) mod tools_common;
 pub mod upstream;
 
 #[cfg(feature = "deepseek")]

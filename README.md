@@ -1,12 +1,14 @@
 # web-search-mcp
 
-High-performance MCP server for web **search & fetch** providers. DeepSeek first
-([Search](https://api-docs.deepseek.com/zh-cn/guides/search/) +
-[Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)), Brave and others later.
+High-performance MCP server for web **search & fetch** providers. Providers:
+DeepSeek ([Search](https://api-docs.deepseek.com/zh-cn/guides/search/) +
+[Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)) and Brave Web Search;
+more can be added behind the provider traits.
 
 - **Multi-tenant HTTP**: the provider is selected by URL path, the API key travels
-  per request in `Authorization: Bearer <key>` and is forwarded upstream. Keys are
-  never stored, logged, or cached in raw form.
+  per request in `Authorization: Bearer <key>` and is converted to whatever the
+  upstream expects (Bearer for DeepSeek, `X-Subscription-Token` for Brave). Keys
+  are never stored, logged, or cached in raw form.
 - **Stateless Streamable HTTP** (MCP 2026-07-28, legacy clients compatible) —
   horizontally scalable, plus a **stdio** mode for local clients.
 - **Rust + tokio + rmcp**: one pooled HTTP/2 client, retry with backoff only on
@@ -22,13 +24,20 @@ High-performance MCP server for web **search & fetch** providers. DeepSeek first
 
 ## Endpoints
 
-| Route | Auth | Upstream |
-|---|---|---|
-| `POST /deepseek` | `Authorization: Bearer <DeepSeek key>` | `api.deepseek.com` |
-| `GET /healthz` | — | liveness probe |
+| Route | Auth | Upstream | Tools |
+|---|---|---|---|
+| `POST /deepseek` | `Authorization: Bearer <DeepSeek key>` | `api.deepseek.com` | `web_search`, `image_search`, `web_fetch` |
+| `POST /brave` | `Authorization: Bearer <Brave key>` | `api.search.brave.com` | `web_search` |
+| `GET /healthz` | — | liveness probe | — |
 
-Tools on `/deepseek`: `web_search`, `image_search` (text-to-image / image-to-image),
-`web_fetch`.
+Notes:
+- `web_search` on `/deepseek` supports `need_content` (page bodies), `ori_question`
+  and `localization`; `image_search` supports text-to-image and image-to-image.
+- `/brave` exposes `web_search` only (Brave has no public web-fetch endpoint).
+  Brave tool params: `country`, `search_lang`, `freshness` (`pd`/`pw`/`pm`/`py` or
+  `YYYY-MM-DDtoYYYY-MM-DD`), `safesearch`, `offset` (0-9), `count` (**1-20**).
+  Brave results carry no full page body; `summary` combines `description` with
+  `extra_snippets` for model reading.
 
 ## Run
 
@@ -36,14 +45,17 @@ Tools on `/deepseek`: `web_search`, `image_search` (text-to-image / image-to-ima
 # HTTP (default): keys come from clients, per request
 cargo run --release -- --listen 0.0.0.0:8080 --allowed-host mcp.example.com
 
-# stdio (local client): key from env
-DEEPSEEK_API_KEY=sk-... cargo run --release -- --transport stdio
+# stdio (local client): provider via --provider, key from env
+DEEPSEEK_API_KEY=sk-... cargo run --release -- --transport stdio --provider deepseek
+BRAVE_API_KEY=BSA... cargo run --release -- --transport stdio --provider brave
 ```
 
 Key flags / env vars: `--cache-enabled` (`WSM_CACHE_ENABLED`, default off),
-`--cache-ttl-secs`, `--search-qps` / `--fetch-qps` (local guards),
+`--cache-ttl-secs`, `--search-qps` / `--fetch-qps` (local DeepSeek guards),
+`--brave-search-qps` (`WSM_BRAVE_SEARCH_QPS`, default 20 — Brave quotas depend on
+your plan; set `1` on the Free plan),
 `--request-timeout-secs`, `--max-retries`, `--allowed-host` (`WSM_ALLOWED_HOSTS`),
-`DEEPSEEK_BASE_URL` (override for tests/proxies). See `--help`.
+`DEEPSEEK_BASE_URL` / `BRAVE_BASE_URL` (override for tests/proxies). See `--help`.
 
 ## Development
 
@@ -61,14 +73,15 @@ that owns them; implementers remove the attribute.
 
 ```
 src/
-├── provider/        # vendor adapters behind unified traits (deepseek.rs)
-├── upstream.rs      # shared reqwest client + retry policy
+├── provider/        # vendor adapters behind unified traits (deepseek.rs, brave.rs)
+├── upstream.rs      # shared reqwest client (POST/GET) + retry policy
 ├── tls.rs           # ferritls CryptoProvider installation
 ├── credentials.rs   # per-request API keys (redacted, zeroized)
 ├── cache.rs         # optional moka result cache, per-key isolation
 ├── ratelimit.rs     # per-key token buckets
-├── tools.rs         # MCP tool surface (rmcp macros)
-├── server/          # http.rs (axum + stateless streamable HTTP), stdio.rs
+├── tools.rs         # DeepSeek MCP tool surface (rmcp macros)
+├── tools_brave.rs   # Brave MCP tool surface (web_search)
+├── server/          # http.rs (/deepseek, /brave), stdio.rs
 └── config.rs        # CLI + env configuration
 tests/               # wiremock + rmcp-client integration tests
 ```

@@ -42,7 +42,6 @@ fn brave_key() -> ApiKey {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn get_with_subscription_token_and_mapping() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -94,7 +93,6 @@ async fn get_with_subscription_token_and_mapping() {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn optional_params_forwarded_and_missing_fields_tolerated() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -128,7 +126,6 @@ async fn optional_params_forwarded_and_missing_fields_tolerated() {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn local_validation_rejects_before_any_http_call() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -177,6 +174,12 @@ async fn local_validation_rejects_before_any_http_call() {
         );
     }
 
+    // All invalid cases were rejected before any HTTP call.
+    server.verify().await;
+    // The valid boundary probe below is expected to reach HTTP, so clear the
+    // zero-request expectation and its recorded requests first.
+    server.reset().await;
+
     // Valid boundary values must pass local validation (not InvalidParam).
     let mut ok = req("q");
     ok.count = Some(20);
@@ -191,7 +194,6 @@ async fn local_validation_rejects_before_any_http_call() {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn rate_limited_retries_after_x_ratelimit_reset() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -226,7 +228,6 @@ async fn rate_limited_retries_after_x_ratelimit_reset() {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn quota_limited_429_is_not_retried() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -252,7 +253,6 @@ async fn quota_limited_429_is_not_retried() {
 }
 
 #[tokio::test]
-#[ignore = "Brave provider task: BraveProvider"]
 async fn invalid_key_422_maps_with_code() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

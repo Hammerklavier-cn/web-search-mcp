@@ -5,7 +5,7 @@
 //! Handler contract (M1 server task implements the bodies):
 //! 1. Resolve the API key: HTTP mode reads `Authorization: Bearer <key>` from
 //!    the request [`http::request::Parts`] in `ctx.extensions`; stdio mode uses
-//!    the static key from env. [`DeepSeekTools::resolve_key`] already does this.
+//!    the static key from env (`tools_common::resolve_key`).
 //! 2. Convert args into the unified provider request and `validate()` it.
 //! 3. Acquire a rate-limiter token (`search_limiter` for text+image search,
 //!    `fetch_limiter` for fetch).
@@ -14,7 +14,7 @@
 //!    first; on miss call the provider, then `cache.insert` ONLY successful
 //!    NON-EMPTY results.
 //! 5. Success → `Ok(CallToolResult::structured(serde_json::to_value(resp)?))`.
-//! 6. Failure → [`into_tool_result`]: invalid params / missing key are protocol
+//! 6. Failure → `into_tool_result` (`tools_common`): invalid params / missing key are protocol
 //!    errors (`Err(ErrorData)`); upstream failures are tool-level errors
 //!    (`CallToolResult::structured_error`) so the model can read the message.
 //!
@@ -33,11 +33,11 @@ use serde::Deserialize;
 use crate::cache::{params_fingerprint, should_use_cache, CachedResponse};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
-use crate::error::Error;
 use crate::provider::{
     FetchProvider, FetchRequest, ImageQuery, ImageRegion, ImageSearchMode, ImageSearchProvider,
     ImageSearchRequest, SearchProvider, SearchRequest,
 };
+use crate::tools_common::{into_tool_result, resolve_key, to_structured};
 
 /// Search query arguments. Field docs become the JSON schema descriptions.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -124,46 +124,6 @@ impl DeepSeekTools {
             tool_router: Self::tool_router(),
         }
     }
-
-    /// HTTP: `Authorization: Bearer <key>` from the request parts injected by
-    /// the streamable HTTP transport. stdio: the static env key.
-    fn resolve_key(&self, ctx: &RequestContext<RoleServer>) -> Result<ApiKey, Error> {
-        resolve_key(&self.static_key, ctx)
-    }
-}
-
-/// Shared key resolution for provider tool handlers (HTTP Bearer header, else
-/// the static stdio key).
-pub(crate) fn resolve_key(
-    static_key: &Option<ApiKey>,
-    ctx: &RequestContext<RoleServer>,
-) -> Result<ApiKey, Error> {
-    if let Some(parts) = ctx.extensions.get::<http::request::Parts>() {
-        if let Some(value) = parts.headers.get(http::header::AUTHORIZATION) {
-            if let Some(key) = ApiKey::from_bearer_header(value.to_str().unwrap_or("")) {
-                return Ok(key);
-            }
-        }
-    }
-    static_key.clone().ok_or(Error::MissingCredentials)
-}
-
-/// Map crate errors onto MCP failure modes (see module docs, step 6).
-pub(crate) fn into_tool_result(e: Error) -> Result<CallToolResult, ErrorData> {
-    match e {
-        Error::InvalidParam(msg) => Err(ErrorData::invalid_params(msg, None)),
-        Error::MissingCredentials => Err(ErrorData::invalid_params(e.to_string(), None)),
-        other => Ok(CallToolResult::structured_error(
-            serde_json::json!({ "message": other.to_string() }),
-        )),
-    }
-}
-
-/// Serialize a provider response into a structured MCP tool result.
-pub(crate) fn to_structured<T: serde::Serialize>(resp: &T) -> Result<CallToolResult, ErrorData> {
-    let value =
-        serde_json::to_value(resp).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-    Ok(CallToolResult::structured(value))
 }
 
 #[tool_router]
@@ -178,7 +138,7 @@ impl DeepSeekTools {
         Parameters(args): Parameters<WebSearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        let key = match self.resolve_key(&ctx) {
+        let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
             Err(e) => return into_tool_result(e),
         };
@@ -233,7 +193,7 @@ impl DeepSeekTools {
         Parameters(args): Parameters<ImageSearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        let key = match self.resolve_key(&ctx) {
+        let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
             Err(e) => return into_tool_result(e),
         };
@@ -296,7 +256,7 @@ impl DeepSeekTools {
         Parameters(args): Parameters<WebFetchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        let key = match self.resolve_key(&ctx) {
+        let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
             Err(e) => return into_tool_result(e),
         };

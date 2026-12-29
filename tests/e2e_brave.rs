@@ -17,6 +17,8 @@ fn call(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
 }
 
 fn brave_ctx(brave_base_url: &str) -> Arc<AppContext> {
+    // Idempotent across tests in the same process; Err on repeat is fine.
+    let _ = web_search_mcp::tls::install();
     let mut cfg = common::test_config(brave_base_url);
     cfg.brave_base_url = brave_base_url.to_string();
     cfg.brave_search_qps = 10_000;
@@ -24,7 +26,6 @@ fn brave_ctx(brave_base_url: &str) -> Arc<AppContext> {
 }
 
 #[tokio::test]
-#[ignore = "Brave tools/route task"]
 async fn brave_endpoint_lists_only_web_search_and_passes_key() {
     let upstream = MockServer::start().await;
     Mock::given(method("GET"))
@@ -64,7 +65,6 @@ async fn brave_endpoint_lists_only_web_search_and_passes_key() {
 }
 
 #[tokio::test]
-#[ignore = "Brave tools/route task"]
 async fn brave_missing_key_is_protocol_error_and_bad_count_rejected() {
     let upstream = MockServer::start().await;
     let ctx = brave_ctx(&upstream.uri());
@@ -91,7 +91,6 @@ async fn brave_missing_key_is_protocol_error_and_bad_count_rejected() {
 }
 
 #[tokio::test]
-#[ignore = "Brave tools/route task"]
 async fn brave_upstream_error_is_tool_error() {
     let upstream = MockServer::start().await;
     Mock::given(method("GET"))

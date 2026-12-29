@@ -64,15 +64,55 @@
 //! 403 not granted, 402 `CREDIT_EXHAUSTED`, 429 as above.
 
 use async_trait::async_trait;
+use serde::Deserialize;
 
 use crate::credentials::ApiKey;
 use crate::error::Error;
-use crate::provider::{SearchProvider, SearchRequest, SearchResponse};
+use crate::provider::{SearchProvider, SearchRequest, SearchResponse, SearchResult};
 use crate::upstream::UpstreamClient;
+
+#[derive(Debug, Deserialize)]
+struct VendorResponse {
+    #[serde(default)]
+    web: Option<VendorWeb>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VendorWeb {
+    #[serde(default)]
+    results: Vec<VendorResult>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VendorResult {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    age: Option<String>,
+    #[serde(default)]
+    page_age: Option<String>,
+    #[serde(default)]
+    profile: Option<VendorProfile>,
+    #[serde(default)]
+    extra_snippets: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VendorProfile {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    long_name: Option<String>,
+    #[serde(default)]
+    img: Option<String>,
+}
 
 /// Brave Web Search adapter. Cheap to clone (shared HTTP client).
 #[derive(Clone)]
-#[allow(dead_code)] // TODO(M3 brave task): remove when implemented
 pub struct BraveProvider {
     client: UpstreamClient,
     base_url: String,
@@ -107,22 +147,157 @@ impl BraveProvider {
 ///   `YYYY-MM-DDtoYYYY-MM-DD` (10 chars + "to" + 10 chars, digits and '-' in the
 ///   right places — a simple shape check is fine).
 pub fn validate_request(req: &SearchRequest) -> Result<(), Error> {
-    let _ = req;
-    todo!("Brave request validation")
+    let query_chars = req.query.chars().count();
+    if query_chars == 0 || query_chars > 400 || req.query.trim().is_empty() {
+        return Err(Error::InvalidParam(
+            "query must be 1..=400 Unicode characters and not all whitespace".into(),
+        ));
+    }
+    if req.query.split_whitespace().count() > 50 {
+        return Err(Error::InvalidParam(
+            "query must contain at most 50 words".into(),
+        ));
+    }
+    if let Some(c) = req.count {
+        if !(1..=20).contains(&c) {
+            return Err(Error::InvalidParam(
+                "count must be between 1 and 20 for Brave".into(),
+            ));
+        }
+    }
+    if let Some(o) = req.offset {
+        if !(0..=9).contains(&o) {
+            return Err(Error::InvalidParam("offset must be between 0 and 9".into()));
+        }
+    }
+    if let Some(country) = &req.country {
+        let valid = country.eq_ignore_ascii_case("all")
+            || (country.chars().count() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()));
+        if !valid {
+            return Err(Error::InvalidParam(
+                "country must be a 2-letter ISO code or ALL".into(),
+            ));
+        }
+    }
+    if let Some(lang) = &req.search_lang {
+        let n = lang.chars().count();
+        if n == 0 || n > 8 {
+            return Err(Error::InvalidParam(
+                "search_lang must be 1..=8 characters".into(),
+            ));
+        }
+    }
+    if let Some(safe) = &req.safesearch {
+        if !matches!(safe.as_str(), "off" | "moderate" | "strict") {
+            return Err(Error::InvalidParam(
+                "safesearch must be one of off, moderate, strict".into(),
+            ));
+        }
+    }
+    if let Some(freshness) = &req.freshness {
+        let valid = matches!(freshness.as_str(), "pd" | "pw" | "pm" | "py")
+            || freshness
+                .split_once("to")
+                .is_some_and(|(a, b)| is_date(a) && is_date(b));
+        if !valid {
+            return Err(Error::InvalidParam(
+                "freshness must be pd, pw, pm, py or YYYY-MM-DDtoYYYY-MM-DD".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && [0usize, 1, 2, 3, 5, 6, 8, 9]
+            .iter()
+            .all(|&i| b[i].is_ascii_digit())
 }
 
 #[async_trait]
 impl SearchProvider for BraveProvider {
     async fn search(&self, key: &ApiKey, req: &SearchRequest) -> Result<SearchResponse, Error> {
-        // TODO(M3 brave task): implement per module doc spec. Steps:
-        // 1. Call `validate_request(req)?` first (Error::InvalidParam BEFORE
-        //    any HTTP call).
-        // 2. Build query vec (always include q and result_filter=web and
-        //    text_decorations=false; optional params only when Some).
-        // 3. self.client.get_json::<VendorResponse>(&self.search_url(),
-        //    HeaderName::from_static("x-subscription-token"), key.secret(), &query).await?
-        // 4. Map web.results (default empty) into SearchResult.
-        let _ = (key, req, self.search_url(), self.client.clone());
-        todo!("Brave web search")
+        validate_request(req)?;
+        let mut query: Vec<(String, String)> = Vec::new();
+        query.push(("q".into(), req.query.clone()));
+        query.push(("result_filter".into(), "web".into()));
+        query.push(("text_decorations".into(), "false".into()));
+        if let Some(c) = req.count {
+            query.push(("count".into(), c.to_string()));
+        }
+        if let Some(v) = &req.country {
+            query.push(("country".into(), v.clone()));
+        }
+        if let Some(v) = &req.search_lang {
+            query.push(("search_lang".into(), v.clone()));
+        }
+        if let Some(v) = &req.freshness {
+            query.push(("freshness".into(), v.clone()));
+        }
+        if let Some(v) = &req.safesearch {
+            query.push(("safesearch".into(), v.clone()));
+        }
+        if let Some(o) = req.offset {
+            query.push(("offset".into(), o.to_string()));
+        }
+        let vendor: VendorResponse = self
+            .client
+            .get_json(
+                &self.search_url(),
+                reqwest::header::HeaderName::from_static("x-subscription-token"),
+                key.secret(),
+                &query,
+            )
+            .await?;
+        let results = vendor
+            .web
+            .unwrap_or_default()
+            .results
+            .into_iter()
+            .map(|r| {
+                let mut summary_parts: Vec<&str> = Vec::new();
+                if !r.description.is_empty() {
+                    summary_parts.push(&r.description);
+                }
+                if let Some(extras) = &r.extra_snippets {
+                    for s in extras {
+                        if !s.is_empty() {
+                            summary_parts.push(s.as_str());
+                        }
+                    }
+                }
+                let summary = if summary_parts.is_empty() {
+                    r.description.clone()
+                } else {
+                    summary_parts.join("\n")
+                };
+                let site_name = r.profile.as_ref().and_then(|p| {
+                    p.name
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| p.long_name.as_deref().filter(|s| !s.is_empty()))
+                        .map(str::to_string)
+                });
+                let site_icon = r.profile.as_ref().and_then(|p| p.img.clone());
+                let date = r.page_age.or(r.age);
+                SearchResult {
+                    title: r.title,
+                    url: r.url,
+                    snippet: r.description,
+                    summary,
+                    content: String::new(),
+                    site_name,
+                    site_icon,
+                    date,
+                    rerank_score: None,
+                    authority: None,
+                }
+            })
+            .collect();
+        Ok(SearchResponse { results })
     }
 }

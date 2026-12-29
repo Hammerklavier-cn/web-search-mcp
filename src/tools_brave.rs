@@ -3,7 +3,7 @@
 //! Tools: `web_search` ONLY (Brave has no public web-fetch endpoint).
 //!
 //! Handler contract (subagent task):
-//! 1. Resolve the key: `crate::tools::resolve_key(&self.static_key, &ctx)`
+//! 1. Resolve the key: `crate::tools_common::resolve_key(&self.static_key, &ctx)`
 //!    (HTTP: `Authorization: Bearer <key>` header from clients; the provider
 //!    converts it to Brave's `X-Subscription-Token`). stdio: static env key.
 //!    Error → `crate::tools::into_tool_result`.
@@ -32,8 +32,11 @@ use rmcp::{tool, tool_handler, tool_router, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::cache::{params_fingerprint, should_use_cache, CachedResponse};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
+use crate::provider::{SearchProvider, SearchRequest};
+use crate::tools_common::{into_tool_result, resolve_key, to_structured};
 
 /// Brave web-search arguments. Field docs become the JSON schema descriptions.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -64,7 +67,6 @@ pub struct BraveSearchArgs {
 /// Brave tool handler. Cloned per request by the stateless service factory;
 /// all shared state lives in [`AppContext`].
 #[derive(Clone)]
-#[allow(dead_code)] // remove when the handler body is implemented
 pub struct BraveTools {
     ctx: Arc<AppContext>,
     static_key: Option<ApiKey>,
@@ -94,9 +96,48 @@ impl BraveTools {
         Parameters(args): Parameters<BraveSearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        // TODO(brave task): implement per the module doc contract.
-        let _ = (args, ctx);
-        todo!("brave web_search handler")
+        let key = match resolve_key(&self.static_key, &ctx) {
+            Ok(k) => k,
+            Err(e) => return into_tool_result(e),
+        };
+        let req = SearchRequest {
+            query: args.query,
+            count: args.count,
+            ori_question: None,
+            localization: None,
+            need_content: false,
+            use_cache: args.use_cache,
+            country: args.country,
+            search_lang: args.search_lang,
+            freshness: args.freshness,
+            safesearch: args.safesearch,
+            offset: args.offset,
+        };
+        if let Err(e) = crate::provider::brave::validate_request(&req) {
+            return into_tool_result(e);
+        }
+        if let Err(e) = self.ctx.brave_search_limiter.acquire(&key).await {
+            return into_tool_result(e);
+        }
+        let use_cache = should_use_cache(self.ctx.cache.enabled(), req.use_cache);
+        let fp = params_fingerprint(&req);
+        if use_cache {
+            if let Some(CachedResponse::Search(resp)) = self.ctx.cache.get("brave", &key, &fp).await
+            {
+                return to_structured(&resp);
+            }
+        }
+        let resp = match self.ctx.brave.search(&key, &req).await {
+            Ok(resp) => resp,
+            Err(e) => return into_tool_result(e),
+        };
+        if use_cache && !resp.results.is_empty() {
+            self.ctx
+                .cache
+                .insert("brave", &key, &fp, CachedResponse::Search(resp.clone()))
+                .await;
+        }
+        to_structured(&resp)
     }
 }
 
