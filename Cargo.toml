@@ -32,10 +32,10 @@ bytes = "1"
 
 # Upstream HTTP. TLS = rustls with the ferritls CryptoProvider installed at startup;
 # the *-no-provider feature keeps ring/aws-lc-rs out of the build (see deny.toml).
-# gzip: pure-Rust decompression for compressed search responses (Brave recommends
-# Accept-Encoding: gzip).
+# gzip / brotli: pure-Rust decompression for compressed search responses (Brave
+# recommends Accept-Encoding: gzip).
 # query: RequestBuilder::query() (query-string parameters, needed by Brave GET).
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json", "gzip", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json", "brotli", "gzip", "query"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
 # ferritls's `simd` feature uses core::simd (portable_simd, normally nightly-only).
 # We keep it enabled for a faster pure-Rust core and build on the stable
@@ -65,7 +65,10 @@ rmcp = { version = "3.17", default-features = false, features = ["client", "tran
 tokio = { version = "1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
+[profile.test]
+opt-level = 1
+
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
