@@ -1,59 +1,108 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 
+use crate::api::{
+    ProviderMeta, builtin_provider_fallback, default_tools_for_id, env_prefix, fetch_instance_info,
+    key_optional, provider_path,
+};
 use crate::icons::Icon;
 
-struct ParamRow {
+struct StaticParamRow {
     name: &'static str,
     ty: &'static str,
     default: &'static str,
     desc: &'static str,
 }
 
-struct ToolDoc {
+struct StaticToolDoc {
     id: &'static str,
     summary: &'static str,
     upstream: &'static str,
-    params: &'static [ParamRow],
+    params: &'static [StaticParamRow],
 }
 
-const DEEPSEEK_TOOLS: &[ToolDoc] = &[
-    ToolDoc {
+#[derive(Clone, PartialEq)]
+struct ParamRow {
+    name: String,
+    ty: String,
+    default: String,
+    desc: String,
+}
+
+#[derive(Clone, PartialEq)]
+struct ToolDoc {
+    id: String,
+    summary: String,
+    upstream: String,
+    params: Vec<ParamRow>,
+}
+
+impl StaticToolDoc {
+    fn to_owned_doc(&self) -> ToolDoc {
+        ToolDoc {
+            id: self.id.to_string(),
+            summary: self.summary.to_string(),
+            upstream: self.upstream.to_string(),
+            params: self
+                .params
+                .iter()
+                .map(|p| ParamRow {
+                    name: p.name.to_string(),
+                    ty: p.ty.to_string(),
+                    default: p.default.to_string(),
+                    desc: p.desc.to_string(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn param(name: &str, ty: &str, default: &str, desc: &str) -> ParamRow {
+    ParamRow {
+        name: name.to_string(),
+        ty: ty.to_string(),
+        default: default.to_string(),
+        desc: desc.to_string(),
+    }
+}
+
+const DEEPSEEK_TOOLS: &[StaticToolDoc] = &[
+    StaticToolDoc {
         id: "web_search",
         summary: "网页搜索，返回摘要、长摘要与可选全文。支持 site:、\"精确短语\"、lang:zh,en、after:YYYY-MM-DD 等搜索操作符。",
         upstream: "POST {deepseek_base}/v1/tools/search",
         params: &[
-            ParamRow {
+            StaticParamRow {
                 name: "query",
                 ty: "string",
                 default: "必填",
                 desc: "1–10,000 个 Unicode 字符，不能全为空白。搜索操作符原样透传给上游。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "count",
                 ty: "integer",
                 default: "上游默认 10",
                 desc: "1–50，期望返回的结果条数。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "ori_question",
                 ty: "string",
                 default: "—",
                 desc: "用户原始问题（≤ 10,000 字符），帮助搜索引擎理解意图。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "localization",
                 ty: "string",
                 default: "—",
                 desc: "用于优先返回本地化结果的 IP 地址。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "need_content",
                 ty: "boolean",
                 default: "false",
                 desc: "为 true 时在每条结果的 content 中附带网页正文（响应体会明显变大）。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "use_cache",
                 ty: "boolean",
                 default: "—",
@@ -61,66 +110,66 @@ const DEEPSEEK_TOOLS: &[ToolDoc] = &[
             },
         ],
     },
-    ToolDoc {
+    StaticToolDoc {
         id: "image_search",
         summary: "图片搜索：支持文生图（text_to_image）和以图搜图（image_to_image）两种模式。",
         upstream: "POST {deepseek_base}/v1/tools/search（图片模式）",
         params: &[
-            ParamRow {
+            StaticParamRow {
                 name: "mode",
                 ty: "string",
                 default: "必填",
                 desc: "只能是 text_to_image 或 image_to_image。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "query",
                 ty: "string",
                 default: "模式相关",
                 desc: "text_to_image 必填；image_to_image 可选，用作辅助描述文本。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "image_url",
                 ty: "string",
                 default: "模式相关",
                 desc: "查询图片 URL（仅 image_to_image）。与 image_base64 二选一；text_to_image 两者都不能传。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "image_base64",
                 ty: "string",
                 default: "模式相关",
                 desc: "纯标准 Base64（不要带 data: 前缀），解码后 ≤ 32 MiB（仅 image_to_image）。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "region",
                 ty: "object",
                 default: "整张图",
                 desc: "相对裁剪区域 {x_min?, y_min?, x_max?, y_max?}，取值范围 [0, 1]。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "count",
                 ty: "integer",
                 default: "10",
                 desc: "1–50。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "ori_question",
                 ty: "string",
                 default: "—",
                 desc: "用户原始问题，辅助理解意图。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "localization",
                 ty: "string",
                 default: "—",
                 desc: "本地化优先 IP 地址。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "need_content",
                 ty: "boolean",
                 default: "false",
                 desc: "为 true 时返回交错的 text / image content 块（响应较大）。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "use_cache",
                 ty: "boolean",
                 default: "—",
@@ -128,18 +177,18 @@ const DEEPSEEK_TOOLS: &[ToolDoc] = &[
             },
         ],
     },
-    ToolDoc {
+    StaticToolDoc {
         id: "web_fetch",
-        summary: "抓取网页正文并转换为 Markdown。Brave 没有公开抓取端点，因此只有 DeepSeek 提供该工具。",
+        summary: "抓取网页正文并转换为 Markdown。只有声明提供抓取能力的供应商才暴露该工具（未声明的端点不会注册此工具）。",
         upstream: "POST {deepseek_base}/v1/tools/fetch",
         params: &[
-            ParamRow {
+            StaticParamRow {
                 name: "url",
                 ty: "string",
                 default: "必填",
                 desc: "带 host 的 HTTP/HTTPS URL，不允许包含 userinfo 账号密码，≤ 8,192 字符。",
             },
-            ParamRow {
+            StaticParamRow {
                 name: "use_cache",
                 ty: "boolean",
                 default: "—",
@@ -149,54 +198,54 @@ const DEEPSEEK_TOOLS: &[ToolDoc] = &[
     },
 ];
 
-const BRAVE_TOOLS: &[ToolDoc] = &[ToolDoc {
+const BRAVE_TOOLS: &[StaticToolDoc] = &[StaticToolDoc {
     id: "web_search",
     summary: "Brave 网页搜索。服务端把客户端的 Bearer Key 转成 Brave 要求的 X-Subscription-Token 头发送。",
     upstream: "GET {brave_base}/res/v1/web/search",
     params: &[
-        ParamRow {
+        StaticParamRow {
             name: "query",
             ty: "string",
             default: "必填",
             desc: "1–600 个 Unicode 字符，且最多 75 个词（按空白切分）。支持 site:、\"精确短语\"、-word、filetype:pdf。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "count",
             ty: "integer",
             default: "上游默认 20",
             desc: "1–20，实际返回条数可能少于请求值。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "country",
             ty: "string",
             default: "US",
             desc: "两位国家码（本地大小写不敏感，发送给上游时自动转大写）或 ALL。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "search_lang",
             ty: "string",
             default: "en",
             desc: "2–8 字符，如 en、en-gb、zh-hans、zh-hant、ja（jp 为旧别名）、fr、de 等。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "freshness",
             ty: "string",
             default: "—",
             desc: "pd（24 小时）/ pw（周）/ pm（月）/ py（年），或 YYYY-MM-DDtoYYYY-MM-DD 区间。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "safesearch",
             ty: "string",
             default: "moderate",
             desc: "off、moderate 或 strict。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "offset",
             ty: "integer",
             default: "0",
             desc: "从 0 开始的页码（0–9），配合 count 翻页。",
         },
-        ParamRow {
+        StaticParamRow {
             name: "use_cache",
             ty: "boolean",
             default: "—",
@@ -205,7 +254,163 @@ const BRAVE_TOOLS: &[ToolDoc] = &[ToolDoc {
     ],
 }];
 
-struct CfgRow {
+fn generic_tool_doc(meta: &ProviderMeta, tool_id: &str) -> ToolDoc {
+    let prefix = env_prefix(meta);
+    let base_env = format!("{prefix}_BASE_URL");
+    let auth = if meta.auth_label.is_empty() {
+        "Bearer"
+    } else {
+        meta.auth_label.as_str()
+    };
+    match tool_id {
+        "web_search" => ToolDoc {
+            id: "web_search".into(),
+            summary: format!(
+                "{} 网页搜索，返回统一的 SearchResult 列表（title / url / snippet / summary 等）。上游鉴权为 {}；具体长度限制、语言/地区/时间过滤等可选参数以连接后 tools/list 返回的 inputSchema 为准。",
+                meta.display_name, auth
+            ),
+            upstream: format!("上游 Search API · 由 {base_env} 配置 · 鉴权 {auth}"),
+            params: vec![
+                param(
+                    "query",
+                    "string",
+                    "必填",
+                    "搜索关键词；是否支持 site:、引号等高级操作符取决于上游供应商。",
+                ),
+                param(
+                    "count",
+                    "integer",
+                    "上游默认",
+                    "期望返回的结果条数；取值范围与默认值因供应商而异。",
+                ),
+                param(
+                    "use_cache",
+                    "boolean",
+                    "服务端配置",
+                    "单次请求缓存开关（仅在服务端开启缓存时生效）。",
+                ),
+            ],
+        },
+        "image_search" => {
+            let extra = if meta.id == "serper" {
+                "当前 Serper 适配器仅支持文生图（按关键词搜索图片）。"
+            } else {
+                "请以连接后 tools/list 返回的 inputSchema 确认是否支持 mode、image_url 等以图搜图参数。"
+            };
+            ToolDoc {
+                id: "image_search".into(),
+                summary: format!(
+                    "{} 图片搜索。图片能力取决于各供应商：例如 Serper 仅支持文生图（text-to-image，按关键词搜图），DeepSeek 支持文生图与以图搜图。{extra}",
+                    meta.display_name
+                ),
+                upstream: format!("上游图片搜索 API · 由 {base_env} 配置 · 鉴权 {auth}"),
+                params: vec![
+                    param(
+                        "query",
+                        "string",
+                        "文生图必填",
+                        "图像描述关键词；图片搜索的核心入参。",
+                    ),
+                    param(
+                        "count",
+                        "integer",
+                        "上游默认",
+                        "期望返回的图片条数（可选，范围因供应商而异）。",
+                    ),
+                    param(
+                        "use_cache",
+                        "boolean",
+                        "服务端配置",
+                        "单次请求缓存开关（可选）。",
+                    ),
+                ],
+            }
+        }
+        "web_fetch" => ToolDoc {
+            id: "web_fetch".into(),
+            summary: format!(
+                "抓取网页正文并转换为 Markdown，返回 title 与 content 字段。由 {} 上游提取服务提供（上游鉴权：{auth}）。",
+                meta.display_name
+            ),
+            upstream: format!("上游抓取 / 正文提取 API · 由 {base_env} 配置"),
+            params: vec![
+                param(
+                    "url",
+                    "string",
+                    "必填",
+                    "要抓取的 HTTP/HTTPS 网页地址（不能包含用户名密码）。",
+                ),
+                param(
+                    "use_cache",
+                    "boolean",
+                    "服务端配置",
+                    "单次请求缓存开关（仅在服务端开启缓存时生效）。",
+                ),
+            ],
+        },
+        other => ToolDoc {
+            id: other.to_string(),
+            summary: format!(
+                "{} 提供的 MCP 工具。详细参数请在「在线调试」连接 {} 端点后通过 tools/list 查看。",
+                meta.display_name,
+                provider_path(meta)
+            ),
+            upstream: format!("上游接口 · 由 {base_env} 配置 · 鉴权 {auth}"),
+            params: Vec::new(),
+        },
+    }
+}
+
+fn tool_docs_for(meta: &ProviderMeta) -> Vec<ToolDoc> {
+    match meta.id.as_str() {
+        "deepseek" => DEEPSEEK_TOOLS
+            .iter()
+            .map(StaticToolDoc::to_owned_doc)
+            .collect(),
+        "brave" => BRAVE_TOOLS
+            .iter()
+            .map(StaticToolDoc::to_owned_doc)
+            .collect(),
+        _ => {
+            let ids: Vec<String> = if meta.tools.is_empty() {
+                default_tools_for_id(&meta.id)
+            } else {
+                meta.tools.clone()
+            };
+            ids.iter().map(|t| generic_tool_doc(meta, t)).collect()
+        }
+    }
+}
+
+fn provider_auth_note(meta: &ProviderMeta) -> String {
+    let auth = if meta.auth_label.is_empty() {
+        "Bearer"
+    } else {
+        meta.auth_label.as_str()
+    };
+    let key_env = if meta.key_env.is_empty() {
+        format!("{}_API_KEY", meta.id.to_ascii_uppercase())
+    } else {
+        meta.key_env.clone()
+    };
+    if key_optional(meta) {
+        format!(
+            "上游鉴权：{auth}。{} 默认无需 API Key：HTTP 模式可直接请求 {} 端点（也可按需带 Bearer 头），stdio 模式环境变量 {key_env} 可选。",
+            meta.display_name,
+            provider_path(meta)
+        )
+    } else if auth.eq_ignore_ascii_case("bearer") {
+        format!(
+            "上游鉴权：Bearer（透传）。HTTP 模式下客户端通过 Authorization: Bearer <你的 Key> 携带凭证并转发给上游；stdio 模式使用环境变量 {key_env}。"
+        )
+    } else {
+        format!(
+            "上游鉴权：{auth}。HTTP 模式下客户端仍在 Authorization: Bearer <你的 Key> 头中提供 Key，服务端自动转换为上游要求的 {auth} 请求头；stdio 模式使用环境变量 {key_env}。"
+        )
+    }
+}
+
+struct StaticCfgRow {
     category: &'static str,
     flag: &'static str,
     env: &'static str,
@@ -214,8 +419,31 @@ struct CfgRow {
     desc: &'static str,
 }
 
-const CFG_ROWS: &[CfgRow] = &[
-    CfgRow {
+#[derive(Clone, PartialEq)]
+struct CfgRow {
+    category: String,
+    flag: String,
+    env: String,
+    default: String,
+    scope: String,
+    desc: String,
+}
+
+impl StaticCfgRow {
+    fn to_owned_row(&self) -> CfgRow {
+        CfgRow {
+            category: self.category.to_string(),
+            flag: self.flag.to_string(),
+            env: self.env.to_string(),
+            default: self.default.to_string(),
+            scope: self.scope.to_string(),
+            desc: self.desc.to_string(),
+        }
+    }
+}
+
+const STATIC_CFG_ROWS: &[StaticCfgRow] = &[
+    StaticCfgRow {
         category: "网络与传输",
         flag: "--transport <http|stdio>",
         env: "WSM_TRANSPORT",
@@ -223,7 +451,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "服务传输方式。HTTP 为无状态 Streamable HTTP，stdio 供本地客户端拉起。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网络与传输",
         flag: "--listen <addr>",
         env: "WSM_LISTEN",
@@ -231,7 +459,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "HTTP",
         desc: "HTTP 监听地址。Docker 镜像内默认覆盖为 0.0.0.0:8080。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网络与传输",
         flag: "--max-concurrency <n>",
         env: "WSM_MAX_CONCURRENCY",
@@ -239,7 +467,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "HTTP",
         desc: "最大并发 MCP 请求数（ConcurrencyLimitLayer 只作用于 MCP 路由，不影响网页静态资源）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网络与传输",
         flag: "--allowed-host <h1,h2>",
         env: "WSM_ALLOWED_HOSTS",
@@ -247,7 +475,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "HTTP",
         desc: "MCP 路由额外允许的 Host 头（防 DNS rebinding）。通过域名访问时必填。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网络与传输",
         flag: "--request-timeout-secs <s>",
         env: "WSM_REQUEST_TIMEOUT_SECS",
@@ -255,7 +483,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "单次上游 HTTP 请求超时时间（秒）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "密钥与上游",
         flag: "--deepseek-api-key <key>",
         env: "DEEPSEEK_API_KEY",
@@ -263,7 +491,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "stdio",
         desc: "DeepSeek 静态 Key（仅 stdio 模式；HTTP 模式忽略此配置，使用每请求的 Bearer Key）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "密钥与上游",
         flag: "--deepseek-base-url <url>",
         env: "DEEPSEEK_BASE_URL",
@@ -271,15 +499,15 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "DeepSeek 上游 Base URL（自动去掉末尾 /）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "密钥与上游",
         flag: "--provider <kind>",
         env: "WSM_PROVIDER",
         default: "deepseek",
         scope: "stdio",
-        desc: "stdio 模式下服务的 provider（http 模式下按 URL 路径选择）。",
+        desc: "stdio 模式下服务的 provider（可选已编译的 provider id；HTTP 模式下按 URL 路径 /<provider> 选择）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "密钥与上游",
         flag: "--brave-api-key <key>",
         env: "BRAVE_API_KEY",
@@ -287,7 +515,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "stdio",
         desc: "Brave 静态 Key（仅 stdio 模式）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "密钥与上游",
         flag: "--brave-base-url <url>",
         env: "BRAVE_BASE_URL",
@@ -295,7 +523,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "Brave 上游 Base URL。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "缓存",
         flag: "--cache-enabled",
         env: "WSM_CACHE_ENABLED",
@@ -303,7 +531,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "开启内存结果缓存。CLI 上是布尔开关直接写 --cache-enabled；环境变量写 WSM_CACHE_ENABLED=true。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "缓存",
         flag: "--cache-ttl-secs <s>",
         env: "WSM_CACHE_TTL_SECS",
@@ -311,7 +539,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "缓存条目存活时间（秒）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "缓存",
         flag: "--cache-max-entries <n>",
         env: "WSM_CACHE_MAX_ENTRIES",
@@ -319,7 +547,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "moka 缓存最大条目容量上限。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "限流与重试",
         flag: "--max-retries <n>",
         env: "WSM_MAX_RETRIES",
@@ -327,7 +555,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "首次失败后的最大重试次数（仅对可重试错误；0 表示不重试）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "限流与重试",
         flag: "--search-qps <qps>",
         env: "WSM_SEARCH_QPS",
@@ -335,7 +563,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "DeepSeek 文搜与图搜共享的按 Key QPS 令牌桶上限。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "限流与重试",
         flag: "--fetch-qps <qps>",
         env: "WSM_FETCH_QPS",
@@ -343,7 +571,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "DeepSeek web_fetch 的按 Key QPS 上限。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "限流与重试",
         flag: "--brave-search-qps <qps>",
         env: "WSM_BRAVE_SEARCH_QPS",
@@ -351,7 +579,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "both",
         desc: "Brave web_search 的本地按 Key QPS 上限（保守默认 20，低于官方 Search 套餐 50/s）。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网页 UI",
         flag: "--web[=<bool>]",
         env: "WSM_WEB_ENABLED",
@@ -359,7 +587,7 @@ const CFG_ROWS: &[CfgRow] = &[
         scope: "HTTP",
         desc: "提供内嵌网页（需编译开启默认的 web feature）。支持 --web=false 或 --web false。",
     },
-    CfgRow {
+    StaticCfgRow {
         category: "网页 UI",
         flag: "--no-web",
         env: "—",
@@ -369,6 +597,120 @@ const CFG_ROWS: &[CfgRow] = &[
     },
 ];
 
+fn default_base_url(id: &str) -> Option<&'static str> {
+    match id {
+        "deepseek" => Some("https://api.deepseek.com"),
+        "brave" => Some("https://api.search.brave.com"),
+        "tavily" => Some("https://api.tavily.com"),
+        "kagi" => Some("https://kagi.com"),
+        "firecrawl" => Some("https://api.firecrawl.dev"),
+        "exa" => Some("https://api.exa.ai"),
+        "bocha" => Some("https://api.bochaai.com"),
+        "zhipu" => Some("https://open.bigmodel.cn"),
+        "serper" => Some("https://google.serper.dev"),
+        "youcom" => Some("https://ydc-index.io"),
+        "linkup" => Some("https://api.linkup.so"),
+        "jina" => Some("https://r.jina.ai"),
+        "searxng" => Some("http://127.0.0.1:8888"),
+        _ => None,
+    }
+}
+
+fn build_cfg_rows(details: &[ProviderMeta]) -> Vec<CfgRow> {
+    let mut rows: Vec<CfgRow> = STATIC_CFG_ROWS
+        .iter()
+        .map(StaticCfgRow::to_owned_row)
+        .collect();
+    for meta in details {
+        if meta.id == "deepseek" || meta.id == "brave" {
+            continue;
+        }
+        let prefix = env_prefix(meta);
+        let optional = key_optional(meta);
+        let key_env = if meta.key_env.is_empty() {
+            format!("{prefix}_API_KEY")
+        } else {
+            meta.key_env.clone()
+        };
+        let key_desc = if optional {
+            format!(
+                "{} 静态 Key（仅 stdio 模式，可选：上游鉴权为「{}」，无需 Key 也可调用）。",
+                meta.display_name, meta.auth_label
+            )
+        } else {
+            format!(
+                "{} 静态 Key（仅 stdio 模式；HTTP 模式忽略此配置，使用每请求的 Bearer Key）。",
+                meta.display_name
+            )
+        };
+        rows.push(CfgRow {
+            category: "密钥与上游".into(),
+            flag: format!("--{}-api-key <key>", meta.id),
+            env: key_env,
+            default: if optional {
+                "未设置（可选）".into()
+            } else {
+                "未设置".into()
+            },
+            scope: "stdio".into(),
+            desc: key_desc,
+        });
+
+        let base_desc = if meta.id == "jina" {
+            "Jina Reader 网页抓取上游 Base URL（r.jina.ai）；搜索接口地址见下方 JINA_SEARCH_BASE_URL。".to_string()
+        } else if meta.id == "searxng" {
+            "SearXNG 自托管实例地址（请改成你自己的 SearXNG 服务地址）。".to_string()
+        } else {
+            format!("{} 上游 Base URL（自动去掉末尾 /）。", meta.display_name)
+        };
+        rows.push(CfgRow {
+            category: "密钥与上游".into(),
+            flag: format!("--{}-base-url <url>", meta.id),
+            env: format!("{prefix}_BASE_URL"),
+            default: default_base_url(&meta.id)
+                .unwrap_or("见上游文档")
+                .to_string(),
+            scope: "both".into(),
+            desc: base_desc,
+        });
+
+        if meta.id == "jina" {
+            rows.push(CfgRow {
+                category: "密钥与上游".into(),
+                flag: "--jina-search-base-url <url>".into(),
+                env: "JINA_SEARCH_BASE_URL".into(),
+                default: "https://s.jina.ai".into(),
+                scope: "both".into(),
+                desc: "Jina 网页搜索（web_search）上游 Base URL（s.jina.ai），与 JINA_BASE_URL 分开配置。".into(),
+            });
+        }
+
+        rows.push(CfgRow {
+            category: "限流与重试".into(),
+            flag: format!("--{}-search-qps <qps>", meta.id),
+            env: format!("WSM_{prefix}_SEARCH_QPS"),
+            default: "20".into(),
+            scope: "both".into(),
+            desc: format!(
+                "{} 搜索请求的本地按 Key QPS 令牌桶上限（保守默认 20，可按上游套餐上调）。",
+                meta.display_name
+            ),
+        });
+        rows.push(CfgRow {
+            category: "限流与重试".into(),
+            flag: format!("--{}-fetch-qps <qps>", meta.id),
+            env: format!("WSM_{prefix}_FETCH_QPS"),
+            default: "25".into(),
+            scope: "both".into(),
+            desc: format!(
+                "{} 网页抓取（web_fetch）的本地按 Key QPS 上限（默认 25；未提供抓取工具的供应商不会触发）。",
+                meta.display_name
+            ),
+        });
+    }
+    rows
+}
+
 fn matches_query(haystack: &str, q: &str) -> bool {
     let q = q.trim().to_lowercase();
     q.is_empty() || haystack.to_lowercase().contains(&q)
@@ -377,10 +719,44 @@ fn matches_query(haystack: &str, q: &str) -> bool {
 #[component]
 pub fn Docs() -> impl IntoView {
     let tab = RwSignal::new("tools");
-    let provider = RwSignal::new("deepseek");
+    let details = RwSignal::new(builtin_provider_fallback());
+    let provider = RwSignal::new(String::from("deepseek"));
     let tool_idx = RwSignal::new(0usize);
     let cfg_cat = RwSignal::new("全部");
     let query = RwSignal::new(String::new());
+
+    leptos::task::spawn_local(async move {
+        if let Ok(info) = fetch_instance_info().await {
+            let list = info.effective_provider_details();
+            if !list.is_empty() {
+                if !list.iter().any(|p| p.id == provider.get_untracked())
+                    && let Some(first) = list.first()
+                {
+                    provider.set(first.id.clone());
+                    tool_idx.set(0);
+                }
+                details.set(list);
+            }
+        }
+    });
+
+    let selected_meta = Memo::new(move |_| {
+        let list = details.get();
+        let cur = provider.get();
+        list.iter()
+            .find(|p| p.id == cur)
+            .or_else(|| list.first())
+            .cloned()
+            .unwrap_or_else(|| {
+                builtin_provider_fallback()
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            })
+    });
+
+    let current_tools = Memo::new(move |_| tool_docs_for(&selected_meta.get()));
+    let all_cfg_rows = Memo::new(move |_| build_cfg_rows(&details.get()));
 
     let tabs = [
         ("tools", "工具参数"),
@@ -433,55 +809,97 @@ pub fn Docs() -> impl IntoView {
                 "tools" => view! {
                     <div>
                         <div class="docs-filter-row">
-                            <div class="docs-chip-group">
-                                <button type="button" class=move || if provider.get() == "deepseek" { "md-chip md-chip-active" } else { "md-chip" } on:click=move |_| { provider.set("deepseek"); tool_idx.set(0); }>"DeepSeek（/deepseek）"</button>
-                                <button type="button" class=move || if provider.get() == "brave" { "md-chip md-chip-active" } else { "md-chip" } on:click=move |_| { provider.set("brave"); tool_idx.set(0); }>"Brave（/brave）"</button>
+                            <div class="docs-chip-group docs-provider-chips" role="group" aria-label="选择供应商文档">
+                                {move || details.get().into_iter().map(|p| {
+                                    let pid_active = p.id.clone();
+                                    let pid_click = p.id.clone();
+                                    let label = format!("{}（{}）", p.display_name, provider_path(&p));
+                                    view! {
+                                        <button
+                                            type="button"
+                                            data-provider-id=p.id.clone()
+                                            class=move || if provider.get() == pid_active { "md-chip md-chip-active" } else { "md-chip" }
+                                            on:click=move |_| {
+                                                provider.set(pid_click.clone());
+                                                tool_idx.set(0);
+                                            }
+                                        >
+                                            {label}
+                                        </button>
+                                    }
+                                }).collect_view()}
                             </div>
                         </div>
                         {move || {
-                            let tools = if provider.get() == "deepseek" { DEEPSEEK_TOOLS } else { BRAVE_TOOLS };
-                            let idx = tool_idx.get().min(tools.len() - 1);
-                            let t = &tools[idx];
+                            let meta = selected_meta.get();
+                            let auth_note = provider_auth_note(&meta);
+                            let tools = current_tools.get();
                             let q = query.get();
-                            let rows: Vec<&ParamRow> = t.params.iter().filter(|p| matches_query(&format!("{} {} {}", p.name, p.ty, p.desc), &q)).collect();
                             view! {
-                                <div class="docs-tool-picker">
-                                    {tools.iter().enumerate().map(|(i, item)| view! {
-                                        <button
-                                            type="button"
-                                            class=move || if tool_idx.get() == i { "md-btn md-btn-tonal" } else { "md-btn md-btn-outlined" }
-                                            on:click=move |_| tool_idx.set(i)
-                                        >
-                                            <Icon name="code" /> <span>{item.id}</span>
-                                        </button>
-                                    }).collect_view()}
-                                </div>
-                                <div class="md-card-outlined docs-tool-card">
-                                    <div class="md-between md-row docs-tool-title-row">
-                                        <h2><code>{t.id}</code></h2>
-                                        <span class="md-badge md-badge-info">{t.upstream}</span>
-                                    </div>
-                                    <p class="md-muted">{t.summary}</p>
-                                    <div class="md-table-wrap">
-                                        <table class="md-table">
-                                            <thead><tr><th>"参数"</th><th>"类型"</th><th>"默认 / 必填"</th><th>"约束与说明"</th></tr></thead>
-                                            <tbody>
-                                                {if rows.is_empty() {
-                                                    view! { <tr><td colspan="4" class="md-muted">"没有匹配的参数。"</td></tr> }.into_any()
-                                                } else {
-                                                    rows.into_iter().map(|p| view! {
-                                                        <tr>
-                                                            <td><code>{p.name}</code></td>
-                                                            <td><span class="md-badge">{p.ty}</span></td>
-                                                            <td>{p.default}</td>
-                                                            <td>{p.desc}</td>
-                                                        </tr>
-                                                    }).collect_view().into_any()
-                                                }}
-                                            </tbody>
-                                        </table>
+                                <div class="md-banner docs-auth-banner">
+                                    <Icon name="lock" />
+                                    <div>
+                                        <strong>{format!("{} · 鉴权与凭证", meta.display_name)}</strong>
+                                        <div class="docs-auth-note">{auth_note}</div>
                                     </div>
                                 </div>
+                                {if tools.is_empty() {
+                                    view! {
+                                        <div class="md-card-outlined">
+                                            <p class="md-muted">"该供应商暂未声明静态工具清单；请在「在线调试」连接端点后通过 tools/list 获取实时工具列表。"</p>
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    let idx = tool_idx.get().min(tools.len() - 1);
+                                    let t = tools[idx].clone();
+                                    let picker_tools = tools.clone();
+                                    let rows: Vec<ParamRow> = t.params.iter().filter(|p| matches_query(&format!("{} {} {}", p.name, p.ty, p.desc), &q)).cloned().collect();
+                                    let tool_count = tools.len();
+                                    view! {
+                                        <div class="docs-tool-picker" data-tool-count=tool_count>
+                                            {picker_tools.iter().enumerate().map(|(i, item)| {
+                                                let tid_attr = item.id.clone();
+                                                let tid_label = item.id.clone();
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        data-tool-id=tid_attr
+                                                        class=if idx == i { "md-btn md-btn-primary" } else { "md-btn md-btn-outlined" }
+                                                        on:click=move |_| tool_idx.set(i)
+                                                    >
+                                                        <Icon name="code" /> <span>{tid_label}</span>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                        <div class="md-card-outlined docs-tool-card" data-tool-doc=t.id.clone()>
+                                            <div class="md-between md-row docs-tool-title-row">
+                                                <h2><code>{t.id.clone()}</code></h2>
+                                                <span class="md-badge md-badge-info">{t.upstream.clone()}</span>
+                                            </div>
+                                            <p class="md-muted">{t.summary.clone()}</p>
+                                            <div class="md-table-wrap">
+                                                <table class="md-table">
+                                                    <thead><tr><th>"参数"</th><th>"类型"</th><th>"默认 / 必填"</th><th>"约束与说明"</th></tr></thead>
+                                                    <tbody>
+                                                        {if rows.is_empty() {
+                                                            view! { <tr><td colspan="4" class="md-muted">"没有匹配的参数。"</td></tr> }.into_any()
+                                                        } else {
+                                                            rows.into_iter().map(|p| view! {
+                                                                <tr>
+                                                                    <td><code>{p.name}</code></td>
+                                                                    <td><span class="md-badge">{p.ty}</span></td>
+                                                                    <td>{p.default}</td>
+                                                                    <td>{p.desc}</td>
+                                                                </tr>
+                                                            }).collect_view().into_any()
+                                                        }}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    }.into_any()
+                                }}
                             }
                         }}
                     </div>
@@ -489,22 +907,22 @@ pub fn Docs() -> impl IntoView {
                 "result" => {
                     let q = query.get();
                     let fields = [
-                        ("title", "string", "页面标题"),
+                        ("title", "string", "页面标题（图片搜索时为来源页或图片标题）"),
                         ("url", "string", "来源网页链接（图片搜索时为图片所在来源页）"),
-                        ("snippet", "string", "短摘要（约 100–200 字符），适合展示；Brave 映射自 description"),
-                        ("summary", "string", "长摘要（约 600–800 字符），更适合模型阅读；Brave 为 description + extra_snippets 拼接"),
-                        ("content", "string | array", "正文内容。DeepSeek web_search 仅 need_content=true 时非空；Brave 恒为空字符串（请改用抓取工具）"),
-                        ("site_name / site_icon", "string | null", "站点名称与图标（Brave 取 profile.name / profile.img）"),
-                        ("date", "string | null", "发布时间（DeepSeek 为 +08:00 的 RFC 3339 时间；Brave 取 page_age）"),
-                        ("rerank_score", "float | null", "相关性质量分 0–3（≥ 1.5 为较好匹配；Brave 为 null）"),
-                        ("authority", "int | null", "域名权威度 0–4（≥ 3 高度权威；-1/null 表示未知；Brave 为 null）"),
+                        ("snippet", "string", "短摘要（约 100–200 字符），适合展示；由各上游摘要字段统一映射"),
+                        ("summary", "string", "长摘要（约 600–800 字符），更适合模型阅读；由上游摘要或附加片段拼接，长度因供应商而异"),
+                        ("content", "string | array", "正文内容。仅支持正文返回的供应商在开启正文选项（如 DeepSeek need_content=true）时非空；多数纯搜索供应商为空字符串，请改用提供抓取工具的端点"),
+                        ("site_name / site_icon", "string | null", "站点名称与图标（映射自上游站点资料字段，上游未提供时为 null）"),
+                        ("date", "string | null", "发布时间（格式因供应商而异，可能为 RFC 3339 时间或上游原始日期字符串；缺失时为 null）"),
+                        ("rerank_score", "float | null", "相关性质量分 0–3（≥ 1.5 为较好匹配）。DeepSeek 特有的质量信号，在大多数其他供应商中为 null"),
+                        ("authority", "int | null", "域名权威度 0–4（≥ 3 高度权威；-1/null 表示未知）。DeepSeek 特有的质量信号，在大多数其他供应商中为 null"),
                     ];
                     let filtered: Vec<_> = fields.into_iter().filter(|(n, _, d)| matches_query(&format!("{n} {d}"), &q)).collect();
                     view! {
                         <div class="docs-stack">
                             <div class="md-card-outlined">
-                                <h2>"SearchResult 字段"</h2>
-                                <p class="md-muted">"web_search 返回形如 "<code>"{\"results\": [SearchResult, ...]}"</code>" 的对象。"</p>
+                                <h2>"SearchResult 字段（所有供应商统一结构）"</h2>
+                                <p class="md-muted">"web_search 返回形如 "<code>"{\"results\": [SearchResult, ...]}"</code>" 的对象。各供应商字段会被映射到同一结构，缺失的可选字段为 null 或空字符串。"</p>
                                 <div class="md-table-wrap">
                                     <table class="md-table">
                                         <thead><tr><th>"字段"</th><th>"类型"</th><th>"说明"</th></tr></thead>
@@ -520,17 +938,17 @@ pub fn Docs() -> impl IntoView {
                                 <div class="md-card-outlined">
                                     <h3>"image_search 的 image 对象"</h3>
                                     <ul class="docs-list">
-                                        <li><code>originurl</code> "：原站图片 URL（可能缺失）。"</li>
-                                        <li><code>url</code> " / "<code>thumbnail_url</code>"：DeepSeek 托管的临时链接（约 7 天有效，访问时无需 Key），长期引用请下载或改用 originurl。"</li>
-                                        <li><code>image_alt</code>"：图片替代文本。"</li>
+                                        <li><code>originurl</code>"：原站图片 URL（多数供应商均可提供，可能缺失）。"</li>
+                                        <li><code>url</code>" / "<code>thumbnail_url</code>"：图片链接与缩略图（DeepSeek 返回托管临时链接，约 7 天有效；其他供应商的具体填充情况以实际返回为准）。长期引用请优先保存并自行下载图片。"</li>
+                                        <li><code>image_alt</code>"：图片替代文本。仅提供文生图的供应商（如 Serper）不支持以图搜图参数。"</li>
                                     </ul>
                                 </div>
                                 <div class="md-card-outlined">
-                                    <h3>"web_fetch 与 Brave 适配细节"</h3>
+                                    <h3>"web_fetch 与多供应商适配细节"</h3>
                                     <ul class="docs-list">
                                         <li><code>web_fetch</code>" 返回 "<code>"{\"title\": \"...\", \"content\": \"<Markdown>\"}"</code>"。"</li>
-                                        <li>Brave 请求固定带 <code>text_decorations=false</code>"，上游直接去掉摘要里的 "<code>&lt;strong&gt;</code>" 高亮标签。"</li>
-                                        <li>"Brave 固定开启 "<code>result_filter=web</code>" 与 "<code>extra_snippets=true</code>"（最多额外 5 条摘要片段并入 summary）。"</li>
+                                        <li>"是否提供网页抓取由供应商能力决定：DeepSeek、Tavily、Kagi、Firecrawl、Exa、Jina 等提供抓取工具；Brave、Serper 等未提供公开抓取端点的服务仅暴露搜索类工具。"</li>
+                                        <li>Brave 搜索请求固定带 <code>text_decorations=false</code>" 并开启 "<code>extra_snippets=true</code>"（额外摘要片段并入 summary）。"</li>
                                     </ul>
                                 </div>
                             </div>
@@ -545,6 +963,7 @@ pub fn Docs() -> impl IntoView {
                         ("Brave RATE_LIMITED (429)", "重试", "秒级限流，按 X-RateLimit-Reset 第一个值（距现在秒数）等待后重试"),
                         ("Brave QUOTA_LIMITED (429)", "不重试", "月度配额耗尽，重试不会恢复"),
                         ("Brave 402 / 403 / 422 等", "不重试", "402 CREDIT_EXHAUSTED / USAGE_LIMIT_EXCEEDED 额度用尽，403 套餐限制，422 Token 无效或参数错误"),
+                        ("其他供应商（Tavily / Exa / Serper 等）", "按适配器策略", "网络超时、连接错误与上游可重试状态码按 WSM_MAX_RETRIES 退避重试；参数校验失败与鉴权失败直接返回"),
                     ];
                     let filtered: Vec<_> = retry_rows.into_iter().filter(|(a, _, c)| matches_query(&format!("{a} {c}"), &q)).collect();
                     view! {
@@ -555,7 +974,7 @@ pub fn Docs() -> impl IntoView {
                                     <p>"返回标准 JSON-RPC error（通常 code = <code>-32602</code>）而非工具结果。发生在本地参数校验阶段，<strong>早于</strong>限流、缓存和上游调用，因此<strong>不会消耗上游额度</strong>。"</p>
                                     <ul class="docs-list">
                                         <li><code>Error::InvalidParam</code>"：参数格式或范围不合法。"</li>
-                                        <li><code>Error::MissingCredentials</code>"：未携带有效 Bearer API Key。"</li>
+                                        <li><code>Error::MissingCredentials</code>"：未携带有效 Bearer API Key（上游免 Key 的端点不受此限）。"</li>
                                     </ul>
                                 </div>
                                 <div class="md-card-outlined">
@@ -595,7 +1014,7 @@ pub fn Docs() -> impl IntoView {
                     let cats = ["全部", "网络与传输", "密钥与上游", "缓存", "限流与重试", "网页 UI"];
                     let q = query.get();
                     let cat = cfg_cat.get();
-                    let rows: Vec<&CfgRow> = CFG_ROWS.iter().filter(|r| {
+                    let rows: Vec<CfgRow> = all_cfg_rows.get().into_iter().filter(|r| {
                         (cat == "全部" || r.category == cat)
                             && matches_query(&format!("{} {} {} {}", r.flag, r.env, r.scope, r.desc), &q)
                     }).collect();
@@ -606,7 +1025,7 @@ pub fn Docs() -> impl IntoView {
                                     <button type="button" class=move || if cfg_cat.get() == c { "md-chip md-chip-active" } else { "md-chip" } on:click=move |_| cfg_cat.set(c)>{c}</button>
                                 }).collect_view()}
                             </div>
-                            <p class="md-hint docs-count-hint">{format!("共 {} 项配置（CLI 参数优先级高于环境变量，环境变量高于默认值）", rows.len())}</p>
+                            <p class="md-hint docs-count-hint">{format!("共 {} 项配置（CLI 参数优先级高于环境变量，环境变量高于默认值；下表按当前实例已编译的 provider 动态列出各供应商配置）", rows.len())}</p>
                             <div class="md-table-wrap">
                                 <table class="md-table">
                                     <thead><tr><th>"CLI 参数"</th><th>"环境变量"</th><th>"默认值"</th><th>"范围"</th><th>"说明"</th></tr></thead>

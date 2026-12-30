@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 
+use crate::api::{InstanceInfo, fetch_instance_info, provider_path};
 use crate::components::CodeBlock;
 use crate::icons::Icon;
 
@@ -8,6 +9,13 @@ const IMAGE: &str = "ghcr.io/hammerklavier-cn/web-search-mcp:latest";
 
 #[component]
 pub fn Guide() -> impl IntoView {
+    let info = RwSignal::new(None::<InstanceInfo>);
+    leptos::task::spawn_local(async move {
+        if let Ok(value) = fetch_instance_info().await {
+            info.set(Some(value));
+        }
+    });
+
     view! {
         <div class="guide-page">
             <div class="md-page-head">
@@ -97,9 +105,32 @@ pub fn Guide() -> impl IntoView {
                                 <code>"http://127.0.0.1:8080/"</code>
                                 <span class="guide-sep">"·"</span>
                                 <span>"MCP 端点："</span>
-                                <code>"POST /deepseek"</code>
-                                <code>"POST /brave"</code>
+                                {move || match info.get() {
+                                    Some(i) => {
+                                        let list = i.effective_provider_details();
+                                        let total = list.len();
+                                        view! {
+                                            {list.into_iter().take(4).map(|p| {
+                                                let pth = provider_path(&p);
+                                                view! { <code>{format!("POST {pth}")}</code> }
+                                            }).collect_view()}
+                                            {(total > 4).then(|| view! {
+                                                <span class="guide-more-providers">{format!("… 等 {total} 家已编译供应商")}</span>
+                                            })}
+                                        }
+                                    }
+                                    .into_any(),
+                                    None => view! {
+                                        <span>
+                                            <code>"POST /<provider>"</code>
+                                            "（如 /deepseek、/brave、/tavily）"
+                                        </span>
+                                    }.into_any()
+                                }}
                             </div>
+                            <p class="md-hint guide-endpoint-hint">
+                                "每个已编译供应商都有独立的 /<provider> 端点路径（可在「实例状态」页查看全部端点与工具清单）。"
+                            </p>
                         </div>
                     </section>
 
@@ -137,9 +168,9 @@ pub fn Guide() -> impl IntoView {
                                 </div>
                                 <h3>"限流、超时与重试"</h3>
                                 <ul class="guide-list">
-                                    <li>"QPS 令牌桶按 Key 指纹隔离：搜索 "<code>"WSM_SEARCH_QPS"</code>"（100）、抓取 "<code>"WSM_FETCH_QPS"</code>"（25）、Brave "<code>"WSM_BRAVE_SEARCH_QPS"</code>"（20）。"</li>
+                                    <li>"QPS 令牌桶按 Key 指纹隔离：DeepSeek 搜索 "<code>"WSM_SEARCH_QPS"</code>"（100）、抓取 "<code>"WSM_FETCH_QPS"</code>"（25）、Brave "<code>"WSM_BRAVE_SEARCH_QPS"</code>"（20），其余供应商为 "<code>"WSM_<NAME>_SEARCH_QPS"</code>"（20）与 "<code>"WSM_<NAME>_FETCH_QPS"</code>"（25）。"</li>
                                     <li>"本地限流先于缓存执行，命中缓存也消耗令牌；超限时直接返回本地限流错误，不打上游。"</li>
-                                    <li><code>"WSM_MAX_RETRIES"</code>"：默认 "<code>"2"</code>"（首次失败后的额外重试次数，传 0 关闭）。只对可重试错误做指数退避：DeepSeek 的 408 / 429 / 5xx 与网络/超时错误；Brave 的每秒限流 429 RATE_LIMITED（按 X-RateLimit-Reset 退避）。"</li>
+                                    <li><code>"WSM_MAX_RETRIES"</code>"：默认 "<code>"2"</code>"（首次失败后的额外重试次数，传 0 关闭）。只对可重试错误做指数退避（如 408 / 429 限流 / 5xx 与网络、超时错误；Brave 每秒限流按 X-RateLimit-Reset 退避）。"</li>
                                     <li>"月度配额耗尽（如 Brave 429 QUOTA_LIMITED）与普通业务 4xx 错误不重试，避免白白放大上游压力。"</li>
                                 </ul>
                             </article>
@@ -159,7 +190,7 @@ pub fn Guide() -> impl IntoView {
                             </article>
                         </div>
                         <p class="md-hint guide-qps-hint">
-                            "提示：Brave 订阅计划的上游配额通常为 50 req/s（以响应头 X-RateLimit-Limit 为准），本地默认 20 是保守值，可按套餐上调。单次上游请求超时由 WSM_REQUEST_TIMEOUT_SECS 控制（默认 60 秒），HTTP 最大并发在途请求由 WSM_MAX_CONCURRENCY 控制（默认 512）。"
+                            "提示：各供应商上游配额不同（例如 Brave 订阅计划通常为 50 req/s，以响应头 X-RateLimit-Limit 为准），本地默认 20 是保守值，可用 WSM_<NAME>_SEARCH_QPS 等按套餐上调。单次上游请求超时由 WSM_REQUEST_TIMEOUT_SECS 控制（默认 60 秒），HTTP 最大并发在途请求由 WSM_MAX_CONCURRENCY 控制（默认 512）。"
                         </p>
                     </section>
 
@@ -188,11 +219,11 @@ pub fn Guide() -> impl IntoView {
                                         "完全不编入网页资源与 rust-embed，适合纯 API / stdio 部署场景："
                                     </p>
                                     <CodeBlock
-                                        title="不带默认 features 编译"
-                                        code="cargo build --release --locked \\\n  --no-default-features \\\n  --features deepseek,brave,http,stdio".to_string()
+                                        title="不带默认 features 编译（provider 可按需挑选）"
+                                        code="# 从 13 个内置 provider feature 中按需组合（deepseek / brave / tavily / kagi /\n# firecrawl / exa / bocha / zhipu / serper / youcom / linkup / jina / searxng）\ncargo build --release --locked \\\n  --no-default-features \\\n  --features deepseek,brave,tavily,serper,http,stdio".to_string()
                                     />
                                     <p class="md-hint">
-                                        "缺少 web feature 时二进制不内嵌网页，但 /deepseek、/brave 与 /healthz 照常可用。"
+                                        "缺少 web feature 时二进制不内嵌网页，但已编译的各 /<provider> MCP 端点与 /healthz 照常可用。"
                                     </p>
                                 </div>
                             </div>
@@ -319,7 +350,7 @@ fn ProxySection() -> impl IntoView {
                 <div>
                     <strong>"必须设置 WSM_ALLOWED_HOSTS，否则 MCP 接口会被拒绝！"</strong>
                     <p class="guide-banner-p">
-                        "为防止 DNS-rebinding 攻击，/deepseek 与 /brave 默认只放行 localhost、127.0.0.1 和 ::1。通过公网域名或内网非回环 IP 访问时，必须把该域名写进 WSM_ALLOWED_HOSTS（多个用英文逗号分隔，例如 WSM_ALLOWED_HOSTS=search.example.com），否则 MCP 请求会返回 Host 校验错误。"
+                        "为防止 DNS-rebinding 攻击，所有 /<provider> MCP 端点默认只放行 localhost、127.0.0.1 和 ::1。通过公网域名或内网非回环 IP 访问时，必须把该域名写进 WSM_ALLOWED_HOSTS（多个用英文逗号分隔，例如 WSM_ALLOWED_HOSTS=search.example.com），否则 MCP 请求会返回 Host 校验错误。"
                     </p>
                     <p class="guide-banner-p">
                         "特别注意：网页本身和 /healthz 不经过这道 Host 白名单检查——所以你会看到“网页能正常打开、健康检查也是 ok，唯独 MCP 调用失败”的现象。后端建议继续监听 127.0.0.1:8080，由同机反代转发。"
@@ -354,10 +385,10 @@ fn ProxySection() -> impl IntoView {
                 }}
 
                 <ul class="guide-list guide-plain-list">
-                    <li>"客户端连接地址填写 "<code>"https://search.example.com/deepseek"</code>" 或 "<code>"https://search.example.com/brave"</code>"，每个客户端用自己的 "<code>"Authorization: Bearer"</code>" 头。"</li>
+                    <li>"客户端连接地址填写 "<code>"https://search.example.com/<provider>"</code>"（例如 "<code>"https://search.example.com/tavily"</code>"、 "<code>"https://search.example.com/brave"</code>"，替换成目标供应商 id），每个客户端用自己的 "<code>"Authorization: Bearer"</code>" 头。"</li>
                     <li>"白名单只需写主机名（如 search.example.com，不带 https://），匹配时不区分端口；如果代理层改写了 Host，请确保反代透传的是客户端原始域名。"</li>
                     <li>"公网部署务必全程使用 HTTPS。API Key 放在请求头里，明文 HTTP 一旦经过公网中间链路就等于把 Key 交出去。"</li>
-                    <li>"若同时允许内网 IP（例如 192.168.1.20）访问，把它一并加进 WSM_ALLOWED_HOSTS=search.example.com,192.168.1.20。"</li>
+                    <li>"若同时允许内网 IP（例如 192.168.1.20）访问，把它一并加进 "<code>"WSM_ALLOWED_HOSTS=search.example.com,192.168.1.20"</code>"。"</li>
                 </ul>
             </div>
         </section>

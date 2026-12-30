@@ -24,5 +24,49 @@ rewrite = "/brave"
 backend = "http://127.0.0.1:8080/brave"
 
 [[proxy]]
+rewrite = "/tavily"
+backend = "http://127.0.0.1:8080/tavily"
+
+[[proxy]]
+rewrite = "/kagi"
+backend = "http://127.0.0.1:8080/kagi"
+
+[[proxy]]
+rewrite = "/firecrawl"
+backend = "http://127.0.0.1:8080/firecrawl"
+
+[[proxy]]
+rewrite = "/exa"
+backend = "http://127.0.0.1:8080/exa"
+
+[[proxy]]
+rewrite = "/bocha"
+backend = "http://127.0.0.1:8080/bocha"
+
+[[proxy]]
+rewrite = "/zhipu"
+backend = "http://127.0.0.1:8080/zhipu"
+
+[[proxy]]
+rewrite = "/serper"
+backend = "http://127.0.0.1:8080/serper"
+
+[[proxy]]
+rewrite = "/youcom"
+backend = "http://127.0.0.1:8080/youcom"
+
+[[proxy]]
+rewrite = "/linkup"
+backend = "http://127.0.0.1:8080/linkup"
+
+[[proxy]]
+rewrite = "/jina"
+backend = "http://127.0.0.1:8080/jina"
+
+[[proxy]]
+rewrite = "/searxng"
+backend = "http://127.0.0.1:8080/searxng"
+
+[[proxy]]
 rewrite = "/healthz"
 backend = "http://127.0.0.1:8080/healthz"

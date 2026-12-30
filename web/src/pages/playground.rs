@@ -1,10 +1,13 @@
-//! Online MCP playground: connect to `/deepseek` or `/brave` via Streamable HTTP,
+//! Online MCP playground: connect to any compiled `/<provider>` via Streamable HTTP,
 //! inspect tools, fill arguments via a form or raw JSON, and browse results.
 
 use leptos::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::api::{current_origin, fetch_instance_info};
+use crate::api::{
+    InstanceInfo, ProviderMeta, current_origin, default_tools_for_id, endpoint_path_for,
+    fetch_instance_info, key_optional, provider_path,
+};
 use crate::components::CopyButton;
 use crate::icons::Icon;
 use crate::mcp::{FieldMap, McpSession, ToolCallOutcome, ToolInfo, fallback_tools};
@@ -319,27 +322,49 @@ fn dynamic_fields_from_schema(tool: &str, tools: &[ToolInfo]) -> Vec<FieldSpec> 
         for (k, prop) in obj {
             let ty = prop.get("type").map(schema_type_name).unwrap_or("string");
             let required = required_keys.contains(&k.as_str());
-            let desc = prop
+            let default_val = prop.get("default").filter(|v| !v.is_null());
+            let mut desc = prop
                 .get("description")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            if let Some(d) = default_val {
+                let d_str = d
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| d.to_string());
+                if !desc.is_empty() {
+                    desc.push(' ');
+                }
+                desc.push_str(&format!("默认：{d_str}"));
+            }
             let kind = if let Some(enums) = prop.get("enum").and_then(Value::as_array) {
                 let opts: Vec<(String, String)> =
                     std::iter::once(("".to_string(), "默认（不传）".to_string()))
-                        .chain(
-                            enums
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(|s| (s.to_string(), s.to_string())),
-                        )
+                        .chain(enums.iter().map(|v| {
+                            let s = v
+                                .as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| v.to_string());
+                            (s.clone(), s)
+                        }))
                         .collect();
                 FieldKind::Select(opts)
             } else {
                 match ty {
                     "integer" | "number" => FieldKind::Number,
                     "boolean" => FieldKind::BoolSelect,
-                    _ => FieldKind::Text,
+                    _ => {
+                        let long_text = k.contains("base64")
+                            || k.contains("text")
+                            || k.contains("content")
+                            || prop.get("maxLength").and_then(Value::as_u64).unwrap_or(0) >= 2000;
+                        if long_text {
+                            FieldKind::Textarea
+                        } else {
+                            FieldKind::Text
+                        }
+                    }
                 }
             };
             let label = if required {
@@ -347,7 +372,18 @@ fn dynamic_fields_from_schema(tool: &str, tools: &[ToolInfo]) -> Vec<FieldSpec> 
             } else {
                 format!("{k}（可选）")
             };
-            out.push(spec_owned(k, &label, kind, required, "", &desc));
+            let placeholder = match default_val {
+                Some(d) => d
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| d.to_string()),
+                None => match k.as_str() {
+                    "query" => "输入搜索关键词".to_string(),
+                    "url" => "https://example.com".to_string(),
+                    _ => String::new(),
+                },
+            };
+            out.push(spec_owned(k, &label, kind, required, &placeholder, &desc));
         }
     }
     if out.is_empty() {
@@ -382,12 +418,10 @@ fn spec_owned(
 }
 
 fn field_is_visible(spec_key: &str, form: &FieldMap) -> bool {
-    if spec_key == "image_url" || spec_key == "image_base64" {
-        return form
-            .get("mode")
-            .map(String::as_str)
-            .unwrap_or("text_to_image")
-            == "image_to_image";
+    if (spec_key == "image_url" || spec_key == "image_base64")
+        && let Some(mode) = form.get("mode")
+    {
+        return mode == "image_to_image";
     }
     true
 }
@@ -423,15 +457,20 @@ fn collect_form_arguments(
             continue;
         }
         let value = match field.kind {
-            FieldKind::Number => match trimmed.parse::<u64>() {
-                Ok(n) => json!(n),
-                Err(_) => {
+            FieldKind::Number => {
+                if let Ok(n) = trimmed.parse::<u64>() {
+                    json!(n)
+                } else if let Ok(n) = trimmed.parse::<i64>() {
+                    json!(n)
+                } else if let Ok(n) = trimmed.parse::<f64>() {
+                    json!(n)
+                } else {
                     if strict {
-                        return Err(format!("参数 `{key}` 必须是非负整数，当前值为 `{trimmed}`"));
+                        return Err(format!("参数 `{key}` 必须是数字，当前值为 `{trimmed}`"));
                     }
                     continue;
                 }
-            },
+            }
             FieldKind::BoolSelect => match trimmed {
                 "true" => Value::Bool(true),
                 "false" => Value::Bool(false),
@@ -472,12 +511,52 @@ fn collect_form_arguments(
     Ok(map)
 }
 
-fn default_form(tool: &str) -> FieldMap {
+fn default_form_for(specs: &[FieldSpec]) -> FieldMap {
     let mut map = FieldMap::new();
-    if tool == "image_search" {
-        map.insert("mode".into(), "text_to_image".into());
+    for field in specs {
+        if field.key == "mode" {
+            let initial = match &field.kind {
+                FieldKind::Select(opts) => opts
+                    .iter()
+                    .map(|(v, _)| v.as_str())
+                    .find(|v| !v.is_empty())
+                    .unwrap_or("text_to_image")
+                    .to_string(),
+                _ => "text_to_image".to_string(),
+            };
+            map.insert("mode".to_string(), initial);
+        }
     }
     map
+}
+
+fn default_json_for_tool(tool: &str, specs: &[FieldSpec], provider: &str) -> String {
+    if provider == "deepseek" || provider == "brave" {
+        return default_json_for(tool);
+    }
+    let mut map = Map::new();
+    for field in specs {
+        if !field.required {
+            continue;
+        }
+        let val = match field.key.as_str() {
+            "query" => Some(Value::String("Rust MCP 最新进展".into())),
+            "url" => Some(Value::String("https://example.com".into())),
+            _ => match &field.kind {
+                FieldKind::Select(opts) => opts
+                    .iter()
+                    .map(|(v, _)| v.clone())
+                    .find(|v| !v.is_empty())
+                    .map(Value::String),
+                FieldKind::Number => Some(json!(5)),
+                _ => None,
+            },
+        };
+        if let Some(v) = val {
+            map.insert(field.key.clone(), v);
+        }
+    }
+    serde_json::to_string_pretty(&Value::Object(map)).unwrap_or_else(|_| "{}".into())
 }
 
 fn default_json_for(tool: &str) -> String {
@@ -591,6 +670,23 @@ fn examples_for(
                 vec![("url", "https://www.rust-lang.org/")],
             ),
         ],
+        (_, "web_search") => vec![
+            (
+                "通用搜索示例",
+                vec![("query", "web search MCP server"), ("count", "5")],
+            ),
+            (
+                "中文关键词",
+                vec![("query", "人工智能 最新进展"), ("count", "10")],
+            ),
+        ],
+        (_, "web_fetch") => vec![
+            ("抓取示例页", vec![("url", "https://example.com")]),
+            (
+                "抓取 Rust 官网",
+                vec![("url", "https://www.rust-lang.org/")],
+            ),
+        ],
         _ => Vec::new(),
     }
 }
@@ -601,8 +697,22 @@ fn tool_summary_zh(provider: &str, name: &str) -> String {
         ("deepseek", "image_search") => "DeepSeek 图片搜索（文搜图 / 以图搜图）".into(),
         ("deepseek", "web_fetch") => "抓取网页正文（Markdown）".into(),
         ("brave", "web_search") => "Brave 网页搜索（仅支持 web_search）".into(),
-        _ => "通过 tools/list 发现的 MCP 工具".into(),
+        (_, "web_search") => format!("{provider} 网页搜索"),
+        (_, "image_search") => format!("{provider} 图片搜索"),
+        (_, "web_fetch") => format!("{provider} 网页抓取（Markdown）"),
+        _ => format!("{provider} · {name}（MCP 工具）"),
     }
+}
+
+fn meta_for(info: &Option<InstanceInfo>, provider_id: &str) -> Option<ProviderMeta> {
+    info.as_ref().and_then(|i| i.provider_meta(provider_id))
+}
+
+fn tool_names_for(provider_id: &str, info: &Option<InstanceInfo>) -> Vec<String> {
+    meta_for(info, provider_id)
+        .map(|m| m.tools)
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| default_tools_for_id(provider_id))
 }
 
 fn short_tool_desc(raw: &str, max: usize) -> String {
@@ -622,20 +732,20 @@ fn short_tool_desc(raw: &str, max: usize) -> String {
 
 #[component]
 pub fn Playground() -> impl IntoView {
-    let provider = RwSignal::new("deepseek"); // "deepseek" | "brave"
+    let provider = RwSignal::new(String::from("deepseek"));
     let api_key = RwSignal::new(String::new());
     let show_key = RwSignal::new(false);
     let base_url = RwSignal::new(current_origin());
 
-    let instance_info = RwSignal::new(None);
+    let instance_info: RwSignal<Option<InstanceInfo>> = RwSignal::new(None);
     let info_unavailable = RwSignal::new(false);
 
     let session: RwSignal<Option<McpSession>> = RwSignal::new(None);
-    // Cached config tuple (base_url, provider, api_key) used only in memory to
+    // Cached config tuple (base_url, endpoint_path, api_key) used only in memory to
     // decide whether the open session may be reused for a call.
-    let session_cfg: RwSignal<Option<(String, &str, String)>> = RwSignal::new(None);
+    let session_cfg: RwSignal<Option<(String, String, String)>> = RwSignal::new(None);
 
-    let tools: RwSignal<Vec<ToolInfo>> = RwSignal::new(fallback_tools("deepseek"));
+    let tools: RwSignal<Vec<ToolInfo>> = RwSignal::new(fallback_tools("deepseek", &[]));
     let tools_from_server = RwSignal::new(false);
     let connected = RwSignal::new(false);
     let selected_tool = RwSignal::new(String::from("web_search"));
@@ -643,7 +753,7 @@ pub fn Playground() -> impl IntoView {
     let connect_error: RwSignal<Option<String>> = RwSignal::new(None);
 
     let json_mode = RwSignal::new(false);
-    let form = RwSignal::new(default_form("web_search"));
+    let form = RwSignal::new(FieldMap::new());
     let json_text = RwSignal::new(default_json_for("web_search"));
     let json_error: RwSignal<Option<String>> = RwSignal::new(None);
 
@@ -654,18 +764,51 @@ pub fn Playground() -> impl IntoView {
 
     leptos::task::spawn_local(async move {
         match fetch_instance_info().await {
-            Ok(info) => instance_info.set(Some(info)),
+            Ok(info) => {
+                if !connected.get_untracked() && !tools_from_server.get_untracked() {
+                    let cur = provider.get_untracked();
+                    let names = tool_names_for(&cur, &Some(info.clone()));
+                    let fallback = fallback_tools(&cur, &names);
+                    let keep_tool = selected_tool.get_untracked();
+                    let next_tool = if fallback.iter().any(|t| t.name == keep_tool) {
+                        keep_tool
+                    } else {
+                        let first = fallback
+                            .first()
+                            .map(|t| t.name.clone())
+                            .unwrap_or_else(|| "web_search".into());
+                        selected_tool.set(first.clone());
+                        first
+                    };
+                    let specs = fields_for(&cur, &next_tool, &fallback);
+                    form.set(default_form_for(&specs));
+                    json_text.set(default_json_for_tool(&next_tool, &specs, &cur));
+                    tools.set(fallback);
+                }
+                instance_info.set(Some(info));
+            }
             Err(_) => info_unavailable.set(true),
         }
     });
 
     let provider_available = Memo::new(move |_| match instance_info.get() {
-        Some(info) => info.providers.iter().any(|p| p == provider.get()),
+        Some(info) => info.providers.iter().any(|p| *p == provider.get()),
         None => true,
     });
 
+    let current_path = Memo::new(move |_| endpoint_path_for(&provider.get(), &instance_info.get()));
+
+    let current_meta = Memo::new(move |_| meta_for(&instance_info.get(), &provider.get()));
+
+    let current_key_optional = Memo::new(move |_| {
+        current_meta
+            .get()
+            .map(|m| key_optional(&m))
+            .unwrap_or(false)
+    });
+
     let endpoint_preview =
-        Memo::new(move |_| McpSession::new(base_url.get(), provider.get(), "").endpoint_url());
+        Memo::new(move |_| McpSession::new(base_url.get(), &current_path.get(), "").endpoint_url());
 
     // Manual connect: initialize + notifications/initialized + tools/list.
     let do_connect = move |_| {
@@ -678,15 +821,16 @@ pub fn Playground() -> impl IntoView {
             return;
         }
         let prov = provider.get_untracked();
+        let path = endpoint_path_for(&prov, &instance_info.get_untracked());
         let key = api_key.get_untracked();
         connecting.set(true);
         connect_error.set(None);
         leptos::task::spawn_local(async move {
-            let mut s = McpSession::new(base.clone(), prov, key.clone());
+            let mut s = McpSession::new(base.clone(), &path, key.clone());
             match s.initialize().await {
                 Ok(init_res) => {
                     session.set(Some(s.clone()));
-                    session_cfg.set(Some((base, prov, key)));
+                    session_cfg.set(Some((base, path.clone(), key)));
                     connected.set(true);
                     let _ = &init_res; // initialize result already validated by McpSession
                     match s.list_tools().await {
@@ -695,12 +839,12 @@ pub fn Playground() -> impl IntoView {
                             tools.set(list);
                             tools_from_server.set(true);
                             let cur = selected_tool.get_untracked();
-                            if !names.iter().any(|n| *n == cur)
+                            if !names.contains(&cur)
                                 && let Some(first) = names.first()
                             {
                                 select_tool(
                                     first.clone(),
-                                    prov,
+                                    &prov,
                                     tools,
                                     selected_tool,
                                     form,
@@ -710,12 +854,32 @@ pub fn Playground() -> impl IntoView {
                             connect_error.set(None);
                         }
                         Ok(_) => {
+                            // Server advertised zero tools (e.g. an early build):
+                            // keep the metadata-derived fallback directory visible.
                             tools_from_server.set(false);
+                            let fallback_names =
+                                tool_names_for(&prov, &instance_info.get_untracked());
+                            tools.set(fallback_tools(&prov, &fallback_names));
+                            let fb_tools = tools.get_untracked();
+                            let cur = selected_tool.get_untracked();
+                            if !fb_tools.iter().any(|t| t.name == cur)
+                                && let Some(first_name) = fb_tools.first().map(|t| t.name.clone())
+                            {
+                                select_tool(
+                                    first_name,
+                                    &prov,
+                                    tools,
+                                    selected_tool,
+                                    form,
+                                    json_text,
+                                );
+                            }
                             connect_error.set(None);
                         }
                         Err(e) => {
+                            tools_from_server.set(false);
                             connect_error.set(Some(format!(
-                                "握手成功，但 tools/list 加载失败：{e}（你仍可手动填写工具名调用）"
+                                "握手成功，但 tools/list 加载失败：{e}（已保留元数据工具目录，你仍可尝试调用）"
                             )));
                         }
                     }
@@ -732,21 +896,29 @@ pub fn Playground() -> impl IntoView {
         });
     };
 
-    let select_provider = move |p: &'static str| {
+    let select_provider = move |p: String| {
         if provider.get_untracked() == p {
             return;
         }
-        provider.set(p);
+        provider.set(p.clone());
         session.set(None);
         session_cfg.set(None);
         connected.set(false);
         tools_from_server.set(false);
         connect_error.set(None);
-        let fallback = fallback_tools(p);
+        let names = tool_names_for(&p, &instance_info.get_untracked());
+        let fallback = fallback_tools(&p, &names);
+        let next_tool = fallback
+            .iter()
+            .find(|t| t.name == "web_search")
+            .or_else(|| fallback.first())
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "web_search".to_string());
+        let specs = fields_for(&p, &next_tool, &fallback);
+        form.set(default_form_for(&specs));
+        json_text.set(default_json_for_tool(&next_tool, &specs, &p));
+        selected_tool.set(next_tool);
         tools.set(fallback);
-        selected_tool.set("web_search".into());
-        form.set(default_form("web_search"));
-        json_text.set(default_json_for("web_search"));
         json_error.set(None);
         result.set(None);
         call_error.set(None);
@@ -758,7 +930,7 @@ pub fn Playground() -> impl IntoView {
             if !json_mode.get_untracked() {
                 let prov = provider.get_untracked();
                 let tool = selected_tool.get_untracked();
-                let specs = fields_for(prov, &tool, &tools.get_untracked());
+                let specs = fields_for(&prov, &tool, &tools.get_untracked());
                 json_text.set(sync_json_from_form(&specs, &form.get_untracked()));
                 json_mode.set(true);
             }
@@ -766,7 +938,10 @@ pub fn Playground() -> impl IntoView {
             let raw = json_text.get_untracked();
             match serde_json::from_str::<Value>(&raw) {
                 Ok(Value::Object(map)) => {
-                    let mut next = default_form(&selected_tool.get_untracked());
+                    let prov = provider.get_untracked();
+                    let tool = selected_tool.get_untracked();
+                    let specs = fields_for(&prov, &tool, &tools.get_untracked());
+                    let mut next = default_form_for(&specs);
                     for (k, v) in map {
                         match v {
                             Value::String(s) => {
@@ -837,7 +1012,7 @@ pub fn Playground() -> impl IntoView {
                 }
             }
         } else {
-            let specs = fields_for(prov, &tool, &tools.get_untracked());
+            let specs = fields_for(&prov, &tool, &tools.get_untracked());
             match collect_form_arguments(&specs, &form.get_untracked(), true) {
                 Ok(map) => {
                     // Keep JSON view in sync for later mode switch or inspection.
@@ -857,7 +1032,8 @@ pub fn Playground() -> impl IntoView {
         call_error.set(None);
         calling.set(true);
         last_tool_name.set(tool.clone());
-        let cfg_key = (base.clone(), prov, key.clone());
+        let path = endpoint_path_for(&prov, &instance_info.get_untracked());
+        let cfg_key = (base.clone(), path.clone(), key.clone());
 
         leptos::task::spawn_local(async move {
             // Reuse initialized session if endpoint/provider/key unchanged; otherwise handshake first.
@@ -867,7 +1043,7 @@ pub fn Playground() -> impl IntoView {
             let mut s = match cached {
                 Some(existing) if existing.is_initialized() => existing,
                 _ => {
-                    let mut fresh = McpSession::new(base.clone(), prov, key.clone());
+                    let mut fresh = McpSession::new(base.clone(), &path, key.clone());
                     if let Err(e) = fresh.initialize().await {
                         call_error.set(Some(format!("自动握手失败：{e}")));
                         calling.set(false);
@@ -921,7 +1097,7 @@ pub fn Playground() -> impl IntoView {
             </div>
             <h1>"在线调试台"</h1>
             <p>
-                "直接在浏览器里连接当前实例的 MCP 端点，调试 DeepSeek 网页/图片搜索、网页抓取或 Brave 搜索。支持一键自动握手调用，无需外部 MCP 客户端。"
+                "直接在浏览器里连接当前实例任意已编译供应商的 MCP 端点（/deepseek、/brave、/tavily、/serper 等）。工具列表与表单参数优先根据 tools/list 的 inputSchema 动态生成，支持一键自动握手与原始 JSON 模式。"
             </p>
         </div>
 
@@ -935,7 +1111,7 @@ pub fn Playground() -> impl IntoView {
                 {move || if info_unavailable.get() {
                     view! { <div class="pg-muted-sm">"（未能读取 /api/info，Provider 编译状态将以服务端实际响应为准。）"</div> }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
             </div>
         </div>
@@ -959,25 +1135,32 @@ pub fn Playground() -> impl IntoView {
 
                     <div class="md-field">
                         <span class="md-label">"Provider（MCP 端点路径）"</span>
-                        <div class="pg-segmented" role="group" aria-label="Provider 选择">
-                            <button
-                                type="button"
-                                class="pg-seg-btn"
-                                class:pg-seg-active=move || provider.get() == "deepseek"
-                                on:click=move |_| select_provider("deepseek")
-                            >
-                                "DeepSeek"
-                            </button>
-                            <button
-                                type="button"
-                                class="pg-seg-btn"
-                                class:pg-seg-active=move || provider.get() == "brave"
-                                on:click=move |_| select_provider("brave")
-                            >
-                                "Brave"
-                            </button>
+                        <div class="pg-prov-grid" role="group" aria-label="Provider 选择">
+                            {move || match instance_info.get() {
+                                Some(info) => info.effective_provider_details().into_iter().map(|p| {
+                                    let pid_cls = p.id.clone();
+                                    let pid_click = p.id.clone();
+                                    let title = format!("{}（{}）· 上游鉴权：{}", p.display_name, provider_path(&p), p.auth_label);
+                                    view! {
+                                        <button
+                                            type="button"
+                                            data-provider-id=p.id.clone()
+                                            class=move || if provider.get() == pid_cls { "md-chip md-chip-active pg-prov-chip" } else { "md-chip pg-prov-chip" }
+                                            title=title
+                                            on:click=move |_| select_provider(pid_click.clone())
+                                        >
+                                            {p.display_name}
+                                        </button>
+                                    }
+                                }).collect_view().into_any(),
+                                None => view! {
+                                    <span class="md-hint">"正在读取实例已编译的 Provider 列表…"</span>
+                                }.into_any(),
+                            }}
                         </div>
-                        <span class="md-hint">"端点路径："{move || format!("/{}", provider.get())}</span>
+                        <div class="pg-endpoint-line">
+                            <span class="md-hint">"端点路径："<code data-testid="pg-endpoint-path">{move || current_path.get()}</code></span>
+                        </div>
                     </div>
 
                     {move || if !provider_available.get() {
@@ -995,17 +1178,28 @@ pub fn Playground() -> impl IntoView {
                             </div>
                         }.into_any()
                     } else {
-                        view! {}.into_any()
+                        ().into_any()
                     }}
 
                     <div class="md-field">
-                        <label class="md-label" for="pg-api-key">"API Key（Bearer 凭证）"</label>
+                        <label class="md-label" for="pg-api-key">
+                            {move || if current_key_optional.get() { "API Key（可选 · 默认无需 Key）" } else { "API Key（Bearer 凭证）" }}
+                        </label>
                         <div class="pg-key-wrap">
                             <input
                                 id="pg-api-key"
                                 class="md-input"
                                 type=move || if show_key.get() { "text" } else { "password" }
-                                placeholder=move || if provider.get() == "brave" { "BSA...（Brave Subscription Token）" } else { "sk-..." }
+                                placeholder=move || {
+                                    let cur = provider.get();
+                                    let meta = current_meta.get();
+                                    match cur.as_str() {
+                                        "deepseek" => "sk-...".to_string(),
+                                        "brave" => "BSA...（Brave Subscription Token）".to_string(),
+                                        _ if current_key_optional.get() => "可选：该上游默认无需 API Key，可留空".to_string(),
+                                        _ => meta.map(|m| format!("填入 {} 的 API Key（上游鉴权：{}）", m.display_name, m.auth_label)).unwrap_or_else(|| "填入该供应商的 API Key".to_string()),
+                                    }
+                                }
                                 autocomplete="off"
                                 spellcheck="false"
                                 prop:value=move || api_key.get()
@@ -1024,7 +1218,11 @@ pub fn Playground() -> impl IntoView {
                         <div class="pg-between-sm">
                             <span class="md-hint">
                                 {move || if api_key.get().trim().is_empty() {
-                                    "尚未填写 Key，调用时服务端会返回凭证错误提示"
+                                    if current_key_optional.get() {
+                                        "未填写 Key：将以无凭证请求调用（适用于免 Key 实例）"
+                                    } else {
+                                        "尚未填写 Key，调用时服务端会返回凭证错误提示"
+                                    }
                                 } else {
                                     "已填写 Key（仅存内存）"
                                 }}
@@ -1045,12 +1243,17 @@ pub fn Playground() -> impl IntoView {
                                 "清空"
                             </button>
                         </div>
+                        {move || current_meta.get().map(|m| view! {
+                            <span class="md-hint pg-upstream-auth-hint">
+                                {format!("上游鉴权方式：{}（MCP 请求统一通过 Authorization: Bearer 头传递凭证）", m.auth_label)}
+                            </span>
+                        })}
                     </div>
 
                     <details class="pg-advanced">
                         <summary>"高级设置（服务地址）"</summary>
                         <div class="md-field pg-mt-2">
-                            <label class="md-label" for="pg-base-url">"基础服务地址（不含 /deepseek 或 /brave）"</label>
+                            <label class="md-label" for="pg-base-url">"基础服务地址（不含 /<provider> 路径）"</label>
                             <input
                                 id="pg-base-url"
                                 class="md-input"
@@ -1103,8 +1306,14 @@ pub fn Playground() -> impl IntoView {
                         <h2><Icon name="code" /> "工具调用"</h2>
                         <span class="pg-muted-sm">
                             {move || {
-                                let src = if tools_from_server.get() { "tools/list 实时返回" } else { "内置工具目录" };
-                                format!("{} · 来源：{src}", tool_summary_zh(provider.get(), &selected_tool.get()))
+                                let src = if tools_from_server.get() {
+                                    "tools/list 实时返回"
+                                } else if connected.get() {
+                                    "元数据工具目录（tools/list 未返回非空列表）"
+                                } else {
+                                    "元数据工具目录（连接后以 tools/list 为准）"
+                                };
+                                format!("{} · 来源：{src}", tool_summary_zh(&provider.get(), &selected_tool.get()))
                             }}
                         </span>
                     </div>
@@ -1118,7 +1327,7 @@ pub fn Playground() -> impl IntoView {
                             on:change=move |ev| {
                                 let name = event_target_value(&ev);
                                 let prov = provider.get_untracked();
-                                select_tool(name, prov, tools, selected_tool, form, json_text);
+                                select_tool(name, &prov, tools, selected_tool, form, json_text);
                                 call_error.set(None);
                             }
                         >
@@ -1211,8 +1420,8 @@ pub fn Playground() -> impl IntoView {
                                 </div>
                             }.into_any()
                         } else {
-                            let specs = fields_for(prov, &tool, &tools.get_untracked());
-                            let examples = examples_for(prov, &tool);
+                            let specs = fields_for(&prov, &tool, &tools.get_untracked());
+                            let examples = examples_for(&prov, &tool);
                             let form_view = view! {
                                 {if !examples.is_empty() {
                                     view! {
@@ -1235,7 +1444,7 @@ pub fn Playground() -> impl IntoView {
                                         </div>
                                     }.into_any()
                                 } else {
-                                    view! {}.into_any()
+                                    ().into_any()
                                 }}
 
                                 <div class="pg-form-grid">
@@ -1277,7 +1486,7 @@ pub fn Playground() -> impl IntoView {
                         } else if !json_mode.get() {
                             view! { <span class="md-hint">"提示：留空的非必填参数不会放进 arguments JSON"</span> }.into_any()
                         } else {
-                            view! {}.into_any()
+                            ().into_any()
                         }}
                     </div>
                 </section>
@@ -1321,8 +1530,8 @@ pub fn Playground() -> impl IntoView {
 
 fn select_tool(
     name: String,
-    _provider: &str,
-    _tools: RwSignal<Vec<ToolInfo>>,
+    provider: &str,
+    tools: RwSignal<Vec<ToolInfo>>,
     selected_tool: RwSignal<String>,
     form: RwSignal<FieldMap>,
     json_text: RwSignal<String>,
@@ -1330,9 +1539,9 @@ fn select_tool(
     if selected_tool.get_untracked() == name {
         return;
     }
-    let defaults = default_form(&name);
-    form.set(defaults);
-    json_text.set(default_json_for(&name));
+    let specs = fields_for(provider, &name, &tools.get_untracked());
+    form.set(default_form_for(&specs));
+    json_text.set(default_json_for_tool(&name, &specs, provider));
     selected_tool.set(name);
 }
 
@@ -1345,6 +1554,7 @@ fn render_field(field: FieldSpec, form: RwSignal<FieldMap>) -> AnyView {
     };
     let placeholder = field.placeholder.clone();
     let hint = field.hint.clone();
+    let is_textarea = matches!(&field.kind, FieldKind::Textarea);
 
     let control = match field.kind {
         FieldKind::Text => {
@@ -1393,7 +1603,7 @@ fn render_field(field: FieldSpec, form: RwSignal<FieldMap>) -> AnyView {
             view! {
                 <input
                     type="number"
-                    min="0"
+                    step="any"
                     class="md-input"
                     placeholder=placeholder
                     prop:value=move || form.get().get(&k_read).cloned().unwrap_or_default()
@@ -1460,10 +1670,11 @@ fn render_field(field: FieldSpec, form: RwSignal<FieldMap>) -> AnyView {
     };
 
     let key_vis = field.key.clone();
-    let is_wide = matches!(
-        field.key.as_str(),
-        "query" | "url" | "image_url" | "image_base64" | "mode"
-    );
+    let is_wide = is_textarea
+        || matches!(
+            field.key.as_str(),
+            "query" | "url" | "image_url" | "image_base64" | "mode"
+        );
     view! {
         <div
             class="md-field"
@@ -1476,7 +1687,7 @@ fn render_field(field: FieldSpec, form: RwSignal<FieldMap>) -> AnyView {
             {if !hint.is_empty() {
                 view! { <span class="md-hint">{hint}</span> }.into_any()
             } else {
-                view! {}.into_any()
+                ().into_any()
             }}
         </div>
     }
@@ -1510,15 +1721,13 @@ fn strip_html_tags(input: &str) -> String {
         }
         out.push(c);
     }
-    let decoded = out
-        .replace("&amp;", "&")
+    out.replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
-        .replace("&nbsp;", " ");
-    decoded
+        .replace("&nbsp;", " ")
 }
 
 /// Allow only http/https links so untrusted tool output cannot produce `javascript:` URLs.
@@ -1634,7 +1843,7 @@ fn render_structured_result(
                         </div>
                     }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
             </div>
         }
@@ -1726,7 +1935,7 @@ fn render_structured_result(
             }
             .into_any()
         } else {
-            view! {}.into_any()
+            ().into_any()
         };
         return view! {
             <div>
@@ -1808,7 +2017,7 @@ fn SearchResultCard(index: usize, item: Value) -> impl IntoView {
                         }.into_any(),
                     }}
                     {if url_raw.is_empty() {
-                        view! {}.into_any()
+                        ().into_any()
                     } else {
                         view! {
                             <div class="pg-url" title=url_raw.to_string()>
@@ -1827,24 +2036,24 @@ fn SearchResultCard(index: usize, item: Value) -> impl IntoView {
             {if !snippet.is_empty() {
                 view! { <p class="pg-snippet">{snippet.clone()}</p> }.into_any()
             } else {
-                view! {}.into_any()
+                ().into_any()
             }}
             {if !summary.is_empty() && summary != snippet {
                 view! { <p class="pg-summary">{summary.clone()}</p> }.into_any()
             } else {
-                view! {}.into_any()
+                ().into_any()
             }}
 
             <div class="pg-meta-row">
                 {if !site_name.is_empty() {
                     view! { <span class="md-badge">{site_name.clone()}</span> }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
                 {if !date.is_empty() {
                     view! { <span class="md-badge">{date.clone()}</span> }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
                 {if let Some(r) = rerank {
                     let cls = if r >= 1.5 { "md-badge md-badge-success" } else { "md-badge" };
@@ -1854,7 +2063,7 @@ fn SearchResultCard(index: usize, item: Value) -> impl IntoView {
                         </span>
                     }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
                 {if let Some(a) = authority {
                     let cls = if a >= 3 { "md-badge md-badge-info" } else { "md-badge" };
@@ -1864,7 +2073,7 @@ fn SearchResultCard(index: usize, item: Value) -> impl IntoView {
                         </span>
                     }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
             </div>
 
@@ -1876,7 +2085,7 @@ fn SearchResultCard(index: usize, item: Value) -> impl IntoView {
                     </details>
                 }.into_any()
             } else {
-                view! {}.into_any()
+                ().into_any()
             }}
         </article>
     }
@@ -1955,7 +2164,7 @@ fn ImageResultCard(index: usize, item: Value) -> impl IntoView {
                     {if !site_name.is_empty() {
                         view! { <span class="md-badge">{site_name}</span> }.into_any()
                     } else {
-                        view! {}.into_any()
+                        ().into_any()
                     }}
                     {if !origin_url.is_empty() {
                         let short_origin = short_url_label(origin_url);
@@ -1968,7 +2177,7 @@ fn ImageResultCard(index: usize, item: Value) -> impl IntoView {
                             }}
                         }.into_any()
                     } else {
-                        view! {}.into_any()
+                        ().into_any()
                     }}
                 </div>
             </div>

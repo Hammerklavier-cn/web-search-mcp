@@ -1,7 +1,10 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 
-use crate::api::{InstanceInfo, current_origin, fetch_instance_info};
+use crate::api::{
+    InstanceInfo, ProviderMeta, builtin_provider_fallback, current_origin, fetch_instance_info,
+    key_optional, provider_path,
+};
 use crate::components::CodeBlock;
 use crate::icons::Icon;
 
@@ -14,8 +17,8 @@ struct Feature {
 const FEATURES: &[Feature] = &[
     Feature {
         icon: "layers",
-        title: "多租户路径分流",
-        desc: "/deepseek 与 /brave 各自独立端点，一个进程同时承载多个团队与用户，无需为每个 Key 单独部署实例。",
+        title: "多供应商路径分流",
+        desc: "/<provider> 独立 MCP 端点（如 /deepseek、/brave、/tavily），一个进程同时承载多家供应商与多团队用户，无需为每个 Key 单独部署实例。",
     },
     Feature {
         icon: "shield",
@@ -30,12 +33,12 @@ const FEATURES: &[Feature] = &[
     Feature {
         icon: "bolt",
         title: "性能与韧性",
-        desc: "HTTP/2 连接池、gzip/brotli 纯 Rust 解压、可重试错误的指数退避重试、按 Key QPS 令牌桶限流；moka 缓存默认关闭。",
+        desc: "HTTP/2 连接池、gzip/brotli 纯 Rust 解压、可重试错误的指数退避重试、按供应商与 Key 隔离的 QPS 令牌桶限流；moka 缓存默认关闭。",
     },
     Feature {
         icon: "search",
         title: "丰富搜索形态",
-        desc: "DeepSeek 网页搜索、文生图、以图搜图与网页抓取，再补上 Brave 网页搜索，用一套 MCP 协议接入全部能力。",
+        desc: "网页搜索、文生图、以图搜图与网页正文提取按供应商能力自由组合，统一以 MCP 协议与 SearchResult 结构返回给 Agent。",
     },
     Feature {
         icon: "cloud",
@@ -47,9 +50,33 @@ const FEATURES: &[Feature] = &[
 #[component]
 pub fn Home() -> impl IntoView {
     let instance = RwSignal::new(None::<Result<InstanceInfo, String>>);
+    let selected_provider = RwSignal::new(String::from("deepseek"));
+
     leptos::task::spawn_local(async move {
         let res = fetch_instance_info().await;
+        if let Ok(info) = &res {
+            let details = info.effective_provider_details();
+            if !details.is_empty()
+                && !details
+                    .iter()
+                    .any(|p| p.id == selected_provider.get_untracked())
+            {
+                selected_provider.set(details[0].id.clone());
+            }
+        }
         instance.set(Some(res));
+    });
+
+    let details = Memo::new(move |_| match instance.get() {
+        Some(Ok(info)) => {
+            let d = info.effective_provider_details();
+            if d.is_empty() {
+                builtin_provider_fallback()
+            } else {
+                d
+            }
+        }
+        _ => builtin_provider_fallback(),
     });
 
     view! {
@@ -68,8 +95,19 @@ pub fn Home() -> impl IntoView {
                         <span class="home-title-accent">"一个二进制即可交付"</span>
                     </h1>
                     <p class="home-sub">
-                        "web-search-mcp 是支持 DeepSeek 与 Brave 的高性能 MCP 服务器："
-                        "HTTP 多租户路径分流 + stdio 本地双模式，把搜索、图像与网页抓取干净地接入你的 Agent。"
+                        {move || match instance.get() {
+                            Some(Ok(ref info)) => {
+                                let list = info.effective_provider_details();
+                                let names: Vec<String> = list.iter().take(6).map(|p| p.display_name.clone()).collect();
+                                format!(
+                                    "web-search-mcp 是内置 {} 家供应商（{}{}）的高性能 MCP 服务器：HTTP 多路径分流 + stdio 本地模式，把搜索、图像与网页抓取干净地接入你的 Agent。",
+                                    list.len(),
+                                    names.join("、"),
+                                    if list.len() > 6 { " 等" } else { "" }
+                                )
+                            }
+                            _ => "web-search-mcp 是支持 13 家内置搜索与抓取供应商（DeepSeek、Brave、Tavily、Kagi、Exa、SearXNG 等）的高性能 MCP 服务器：HTTP 多路径分流 + stdio 本地模式，把搜索、图像与网页抓取干净地接入你的 Agent。".to_string(),
+                        }}
                     </p>
                     <div class="md-hero-actions home-actions">
                         <A href="/playground" attr:class="md-btn md-btn-primary home-btn-lg">
@@ -95,8 +133,9 @@ pub fn Home() -> impl IntoView {
                                     <span class="md-muted">"正在读取当前实例信息…"</span>
                                 </div>
                             }.into_any(),
-                            Some(Ok(info)) => {
-                                let providers = info.providers.clone();
+                            Some(Ok(ref info)) => {
+                                let list = info.effective_provider_details();
+                                let count = list.len();
                                 let version = info.version.clone();
                                 let cache_label = if info.cache_enabled { "缓存已开启" } else { "缓存默认关闭" };
                                 view! {
@@ -107,19 +146,32 @@ pub fn Home() -> impl IntoView {
                                         </span>
                                         <span class="home-status-ver">{format!("v{version}")}</span>
                                         <span class="home-status-sep" aria-hidden="true"></span>
-                                        <span class="md-muted home-status-label">"Providers"</span>
-                                        {providers.iter().map(|p| {
-                                            let label = if p == "deepseek" { "DeepSeek" } else if p == "brave" { "Brave" } else { "其他" };
-                                            view! {
-                                                <span class="md-badge md-badge-info home-provider-badge">
-                                                    <span class="home-dot home-dot-live"></span>
-                                                    {label}
-                                                </span>
-                                            }
-                                        }).collect_view()}
+                                        <span class="md-muted home-status-label">{format!("已编译 {count} 家供应商（点击跳转配置）")}</span>
                                         <span class="md-badge home-cache-badge">{cache_label}</span>
                                         <span class="md-spacer"></span>
                                         <A href="/status" attr:class="home-status-link">"实例状态 →"</A>
+                                    </div>
+                                    <div class="home-status-providers" aria-label="已启用 Providers">
+                                        {list.into_iter().map(|p| {
+                                            let id = p.id.clone();
+                                            let title = if p.description.is_empty() {
+                                                format!("{}（{}）", p.display_name, p.path)
+                                            } else {
+                                                format!("{} · {}（{}）", p.display_name, p.description, p.path)
+                                            };
+                                            view! {
+                                                <a
+                                                    href="#connect"
+                                                    class="md-chip home-provider-chip"
+                                                    data-provider-id=id.clone()
+                                                    title=title
+                                                    on:click=move |_| selected_provider.set(id.clone())
+                                                >
+                                                    <span class="home-dot home-dot-live"></span>
+                                                    {p.id.clone()}
+                                                </a>
+                                            }
+                                        }).collect_view()}
                                     </div>
                                 }.into_any()
                             },
@@ -159,85 +211,12 @@ pub fn Home() -> impl IntoView {
             <section class="md-section">
                 <div class="md-section-head">
                     <h2>"密钥只在请求里流动"</h2>
-                    <p>"服务端只负责协议转换、限流与转发。看看一次请求如何穿过 web-search-mcp。"</p>
+                    <p>"服务端只负责协议转换、限流与转发。看看一次请求如何穿过 web-search-mcp 到达任意上游供应商。"</p>
                 </div>
-                <div class="md-card-outlined home-arch-card">
-                    <div class="home-arch-scroll">
-                        <svg
-                            viewBox="0 0 980 380"
-                            class="home-arch-svg"
-                            role="img"
-                            aria-label="数据流架构图：客户端携带 Bearer Key 请求 /deepseek 或 /brave，服务端转换请求头并转发到上游"
-                        >
-                            <defs>
-                                <marker id="home-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-                                    <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--md-primary)"></path>
-                                </marker>
-                            </defs>
-
-                            // Client box
-                            <rect x="20" y="112" width="178" height="140" rx="20" fill="var(--md-surface-container-low)" stroke="var(--md-outline-variant)"></rect>
-                            <text x="109" y="160" text-anchor="middle" font-size="16" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"MCP Client"</text>
-                            <text x="109" y="186" text-anchor="middle" font-size="13" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"浏览器 / IDE / Agent"</text>
-                            <text x="109" y="222" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"Streamable HTTP"</text>
-
-                            // Client footnote
-                            <text x="20" y="300" font-size="11.5" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"每次请求自带"</text>
-                            <text x="20" y="321" font-size="11" fill="var(--md-primary)" font-family="var(--md-font-mono)">"Authorization:"</text>
-                            <text x="20" y="338" font-size="11" fill="var(--md-primary)" font-family="var(--md-font-mono)">"Bearer &lt;key&gt;"</text>
-
-                            // Arrows client -> server
-                            <text x="237" y="133" text-anchor="middle" font-size="12" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-mono)">"/deepseek"</text>
-                            <line x1="198" y1="150" x2="274" y2="150" stroke="var(--md-primary)" stroke-width="2" marker-end="url(#home-arrow)"></line>
-                            <text x="237" y="218" text-anchor="middle" font-size="12" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-mono)">"/brave"</text>
-                            <line x1="198" y1="235" x2="274" y2="235" stroke="var(--md-primary)" stroke-width="2" marker-end="url(#home-arrow)"></line>
-
-                            // Server container
-                            <rect x="280" y="20" width="380" height="344" rx="24" fill="var(--md-primary-container)"></rect>
-                            <text x="470" y="58" text-anchor="middle" font-size="18" font-weight="700" fill="var(--md-on-primary-container)" font-family="var(--md-font-sans)">"web-search-mcp"</text>
-                            <text x="470" y="80" text-anchor="middle" font-size="11.5" fill="var(--md-on-primary-container)" font-family="var(--md-font-sans)">"纯 Rust 服务 · 按路径分流 · 密钥不落盘"</text>
-
-                            <rect x="300" y="98" width="340" height="62" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
-                            <text x="470" y="121" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"密钥请求头转换"</text>
-                            <text x="470" y="143" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"DeepSeek: Bearer ｜ Brave: X-Subscription-Token"</text>
-
-                            <rect x="300" y="170" width="340" height="56" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
-                            <text x="470" y="193" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"按 Key 的 QPS 令牌桶限流"</text>
-                            <text x="470" y="214" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"多租户互不影响，超限在本地快速拦截"</text>
-
-                            <rect x="300" y="236" width="340" height="56" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
-                            <text x="470" y="259" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"可选 moka 结果缓存（默认关闭）"</text>
-                            <text x="470" y="280" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"缓存键只含 SHA-256 指纹，不含 Key 原文"</text>
-
-                            <rect x="300" y="302" width="340" height="44" rx="14" fill="var(--md-secondary-container)"></rect>
-                            <text x="470" y="329" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-secondary-container)" font-family="var(--md-font-sans)">"用完 zeroize 清零内存 · 不写日志"</text>
-
-                            // Arrows server -> upstreams
-                            <line x1="660" y1="123" x2="790" y2="123" stroke="var(--md-primary)" stroke-width="2" marker-end="url(#home-arrow)"></line>
-                            <text x="725" y="110" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"Bearer"</text>
-
-                            <line x1="660" y1="279" x2="790" y2="279" stroke="var(--md-primary)" stroke-width="2" marker-end="url(#home-arrow)"></line>
-                            <text x="725" y="263" text-anchor="middle" font-size="9.5" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"X-Subscription-Token"</text>
-
-                            // Upstream boxes
-                            <rect x="795" y="68" width="170" height="110" rx="20" fill="var(--md-tertiary-container)"></rect>
-                            <text x="880" y="110" text-anchor="middle" font-size="14" font-weight="600" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"DeepSeek"</text>
-                            <text x="880" y="133" text-anchor="middle" font-size="11.5" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-mono)">"api.deepseek.com"</text>
-                            <text x="880" y="156" text-anchor="middle" font-size="11" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"搜索 / 图像 / 抓取"</text>
-
-                            <rect x="795" y="224" width="170" height="110" rx="20" fill="var(--md-tertiary-container)"></rect>
-                            <text x="880" y="266" text-anchor="middle" font-size="14" font-weight="600" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"Brave Search"</text>
-                            <text x="880" y="289" text-anchor="middle" font-size="11" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-mono)">"api.search.brave.com"</text>
-                            <text x="880" y="312" text-anchor="middle" font-size="11" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"网页搜索"</text>
-                        </svg>
-                    </div>
-                    <p class="home-arch-caption md-muted">
-                        "出站全程走 rustls 加密连接并校验内嵌 CA 证书；公网入站建议在你的 Nginx / Caddy 反代层终结 HTTPS。"
-                    </p>
-                </div>
+                <HomeArchDiagram details=details />
             </section>
 
-            <ConfigGenerator />
+            <ConfigGenerator details=details provider=selected_provider />
 
             // ---------------- Bottom CTA ----------------
             <section class="home-cta-banner">
@@ -255,10 +234,114 @@ pub fn Home() -> impl IntoView {
 }
 
 #[component]
-fn ConfigGenerator() -> impl IntoView {
+fn HomeArchDiagram(details: Memo<Vec<ProviderMeta>>) -> impl IntoView {
+    let arrow_color = "var(--md-primary)";
+    view! {
+        <div class="md-card-outlined home-arch-card">
+            <div class="home-arch-scroll">
+                <svg
+                    viewBox="0 0 980 380"
+                    class="home-arch-svg"
+                    role="img"
+                    aria-label="数据流架构图：客户端携带 Bearer Key 请求 /<provider> 路径，服务端动态路由、转换上游鉴权头并转发到对应的搜索与抓取供应商"
+                >
+                    <defs>
+                        <marker id="home-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                            <path d="M 0 0 L 10 5 L 0 10 z" fill=arrow_color></path>
+                        </marker>
+                    </defs>
+
+                    // Client box
+                    <rect x="16" y="112" width="180" height="140" rx="20" fill="var(--md-surface-container-low)" stroke="var(--md-outline-variant)"></rect>
+                    <text x="106" y="156" text-anchor="middle" font-size="16" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"MCP Clients"</text>
+                    <text x="106" y="183" text-anchor="middle" font-size="12.5" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"浏览器 / IDE / Agent"</text>
+                    <text x="106" y="215" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"Streamable HTTP"</text>
+
+                    // Client footnote
+                    <text x="16" y="286" font-size="11.5" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"每次请求自带"</text>
+                    <text x="16" y="307" font-size="11" fill="var(--md-primary)" font-family="var(--md-font-mono)">"Authorization:"</text>
+                    <text x="16" y="324" font-size="11" fill="var(--md-primary)" font-family="var(--md-font-mono)">"Bearer <key>"</text>
+
+                    // Arrow client -> server (single generic route label)
+                    <text x="251" y="165" text-anchor="middle" font-size="12" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-mono)">"/<provider>"</text>
+                    <line x1="202" y1="184" x2="296" y2="184" stroke=arrow_color stroke-width="2" marker-end="url(#home-arrow)"></line>
+                    <text x="251" y="206" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"POST"</text>
+
+                    // Server container
+                    <rect x="306" y="20" width="368" height="344" rx="24" fill="var(--md-primary-container)"></rect>
+                    <text x="490" y="56" text-anchor="middle" font-size="18" font-weight="700" fill="var(--md-on-primary-container)" font-family="var(--md-font-sans)">"web-search-mcp"</text>
+                    <text x="490" y="79" text-anchor="middle" font-size="11.5" fill="var(--md-on-primary-container)" font-family="var(--md-font-sans)">"按路径 /<provider> 动态分流 · 密钥不落盘"</text>
+
+                    <rect x="324" y="96" width="332" height="60" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
+                    <text x="490" y="120" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"鉴权头转换（MCP Bearer → 上游凭证头）"</text>
+                    <text x="490" y="143" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-mono)">"Bearer · X-Subscription-Token · x-api-key 等"</text>
+
+                    <rect x="324" y="166" width="332" height="56" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
+                    <text x="490" y="189" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"按 Key 的 QPS 令牌桶限流"</text>
+                    <text x="490" y="210" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"多租户互不影响，超限在本地快速拦截"</text>
+
+                    <rect x="324" y="232" width="332" height="56" rx="14" fill="var(--md-surface)" stroke="var(--md-outline-variant)"></rect>
+                    <text x="490" y="255" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-surface)" font-family="var(--md-font-sans)">"可选 moka 结果缓存（默认关闭）"</text>
+                    <text x="490" y="276" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"缓存键只含 SHA-256 指纹，不含 Key 原文"</text>
+
+                    <rect x="324" y="298" width="332" height="44" rx="14" fill="var(--md-secondary-container)"></rect>
+                    <text x="490" y="325" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--md-on-secondary-container)" font-family="var(--md-font-sans)">"用完 zeroize 清零内存 · 不写日志"</text>
+
+                    // Arrow server -> upstreams
+                    <line x1="680" y1="184" x2="788" y2="184" stroke=arrow_color stroke-width="2" marker-end="url(#home-arrow)"></line>
+                    <text x="734" y="165" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"上游鉴权"</text>
+                    <text x="734" y="206" text-anchor="middle" font-size="11" fill="var(--md-on-surface-variant)" font-family="var(--md-font-sans)">"转发"</text>
+
+                    // Dynamic upstream container
+                    <rect x="796" y="24" width="168" height="336" rx="20" fill="var(--md-tertiary-container)"></rect>
+                    <text x="880" y="54" text-anchor="middle" font-size="14" font-weight="700" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"上游供应商"</text>
+
+                    {move || {
+                        let list = details.get();
+                        let total = list.len();
+                        let show = total.min(7);
+                        let mut nodes = Vec::new();
+                        for (i, meta) in list.into_iter().take(show).enumerate() {
+                            let y = (68 + i as i32 * 30).to_string();
+                            let ty = (84 + i as i32 * 30).to_string();
+                            let mut label = meta.id;
+                            if label.chars().count() > 15 {
+                                label = format!("{}…", label.chars().take(14).collect::<String>());
+                            }
+                            nodes.push(view! {
+                                <g>
+                                    <rect x="810" y=y width="140" height="24" rx="8" fill="var(--md-surface)"></rect>
+                                    <text x="880" y=ty text-anchor="middle" font-size="11.5" fill="var(--md-on-surface)" font-family="var(--md-font-mono)">{label}</text>
+                                </g>
+                            }.into_any());
+                        }
+                        let summary_y = (68 + show as i32 * 30 + 22).to_string();
+                        let summary = if total > show {
+                            format!("等 {total} 家已编译供应商")
+                        } else {
+                            format!("共 {total} 家已编译供应商")
+                        };
+                        nodes.push(view! {
+                            <g>
+                                <text x="880" y=summary_y text-anchor="middle" font-size="11" font-weight="600" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">{summary}</text>
+                                <text x="880" y="338" text-anchor="middle" font-size="10.5" fill="var(--md-on-tertiary-container)" font-family="var(--md-font-sans)">"按 Cargo feature 编译启用"</text>
+                            </g>
+                        }.into_any());
+                        nodes
+                    }}
+                </svg>
+            </div>
+            <p class="home-arch-caption md-muted">
+                "出站全程走 rustls 加密连接并校验内嵌 CA 证书；公网入站建议在你的 Nginx / Caddy 反代层终结 HTTPS。右侧供应商列表与当前实例 /api/info 同步。"
+            </p>
+        </div>
+    }
+}
+
+#[component]
+fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>) -> impl IntoView {
     let origin = current_origin();
     let tab = RwSignal::new("claude");
-    let provider = RwSignal::new("deepseek");
 
     view! {
         <section class="md-section" id="connect">
@@ -301,117 +384,186 @@ fn ConfigGenerator() -> impl IntoView {
 
                 <div class="home-provider-row">
                     <span class="md-label">"上游服务商"</span>
-                    <div class="md-row home-chip-group">
-                        <button
-                            type="button"
-                            class=move || if provider.get() == "deepseek" { "md-chip md-chip-active" } else { "md-chip" }
-                            on:click=move |_| provider.set("deepseek")
-                        >
-                            <Icon name="search" />
-                            "DeepSeek"
-                        </button>
-                        <button
-                            type="button"
-                            class=move || if provider.get() == "brave" { "md-chip md-chip-active" } else { "md-chip" }
-                            on:click=move |_| provider.set("brave")
-                        >
-                            <Icon name="public" />
-                            "Brave"
-                        </button>
-                    </div>
+                </div>
+                <div class="md-row home-chip-group home-config-chips" role="group" aria-label="上游服务商选择">
+                    {move || {
+                        let list = details.get();
+                        list.into_iter().map(|p| {
+                            let pid_data = p.id.clone();
+                            let pid_cls = p.id.clone();
+                            let pid_aria = p.id.clone();
+                            let pid_click = p.id.clone();
+                            let label = p.display_name.clone();
+                            let title = format!("{}（{}） · {}", p.display_name, provider_path(&p), p.description);
+                            view! {
+                                <button
+                                    type="button"
+                                    data-provider-id=pid_data
+                                    class=move || if provider.get() == pid_cls { "md-chip md-chip-active" } else { "md-chip" }
+                                    aria-pressed=move || (provider.get() == pid_aria).to_string()
+                                    title=title
+                                    on:click=move |_| provider.set(pid_click.clone())
+                                >
+                                    {label}
+                                </button>
+                            }
+                        }).collect_view()
+                    }}
                 </div>
 
                 <div class="home-config-body">
                     {move || {
-                        let p = provider.get();
-                        let path = if p == "brave" { "/brave" } else { "/deepseek" };
-                        let url = format!("{}{}", origin, path);
-                        let key_env = if p == "brave" { "BRAVE_API_KEY" } else { "DEEPSEEK_API_KEY" };
-                        let key_hint = if p == "brave" { "你的 Brave API Key" } else { "你的 DeepSeek API Key" };
-                        let server_name = if p == "brave" { "web-search-brave" } else { "web-search-deepseek" };
+                        let list = details.get();
+                        let cur = provider.get();
+                        let meta = list
+                            .iter()
+                            .find(|p| p.id == cur)
+                            .or_else(|| list.first())
+                            .cloned()
+                            .or_else(|| builtin_provider_fallback().into_iter().next())
+                            .unwrap_or_default();
+                        let path = provider_path(&meta);
+                        let url = format!("{}{}", origin.trim_end_matches('/'), path);
+                        let key_env = if meta.key_env.is_empty() {
+                            crate::api::default_key_env(&meta.id)
+                        } else {
+                            meta.key_env.clone()
+                        };
+                        let optional = key_optional(&meta);
+                        let server_name = format!("web-search-{}", meta.id);
+                        let current_tab = tab.get();
 
-                        match tab.get() {
+                        let tab_view = match current_tab {
                             "claude" => {
-                                let cmd = format!(
-                                    "claude mcp add --transport http {server_name} \\\n  \"{url}\" \\\n  --header \"Authorization: Bearer <{key_hint}>\""
-                                );
+                                let cmd = if optional {
+                                    format!(
+                                        "claude mcp add --transport http {server_name} \\\n  \"{url}\""
+                                    )
+                                } else {
+                                    format!(
+                                        "claude mcp add --transport http {server_name} \\\n  \"{url}\" \\\n  --header \"Authorization: Bearer <{key_env}>\""
+                                    )
+                                };
+                                let note = if optional {
+                                    format!("这条命令会把 {path} 端点注册进 Claude Code。{}（如 {}）默认无需 API Key；若你的实例额外配置了鉴权，可自行追加 --header \"Authorization: Bearer <你的 Key>\"。", meta.display_name, meta.auth_label)
+                                } else {
+                                    format!("这条命令会把 {path} 端点注册进 Claude Code（上游鉴权方式：{}）。每次 MCP 请求都会通过 --header 带上你的 Bearer Key，服务端不保存它。", meta.auth_label)
+                                };
                                 view! {
                                     <div>
                                         <CodeBlock title="在终端执行（Claude Code CLI）" code=cmd />
-                                        <p class="md-hint home-config-note">
-                                            {format!("这条命令会把 {path} 端点注册进 Claude Code。每次 MCP 请求都会通过 --header 带上你的 Bearer Key，服务端不保存它。")}
-                                        </p>
+                                        <p class="md-hint home-config-note">{note}</p>
                                     </div>
                                 }.into_any()
                             },
                             "json" => {
-                                let value = serde_json::json!({
-                                    "mcpServers": {
-                                        server_name: {
-                                            "url": url,
-                                            "headers": {
-                                                "Authorization": format!("Bearer ${{{key_env}}}")
+                                let value = if optional {
+                                    serde_json::json!({
+                                        "mcpServers": {
+                                            server_name: { "url": url }
+                                        }
+                                    })
+                                } else {
+                                    serde_json::json!({
+                                        "mcpServers": {
+                                            server_name: {
+                                                "url": url,
+                                                "headers": {
+                                                    "Authorization": format!("Bearer ${{{key_env}}}")
+                                                }
                                             }
                                         }
-                                    }
-                                });
+                                    })
+                                };
                                 let code = serde_json::to_string_pretty(&value).unwrap_or_default();
+                                let note = if optional {
+                                    format!("{} 上游鉴权为「{}」，默认可不配置 Authorization 头；如你的自托管实例要求 Key，可在 headers 中自行添加 \"Authorization\": \"Bearer ${{...}}\"（环境变量 {key_env} 可选）。", meta.display_name, meta.auth_label)
+                                } else {
+                                    format!("请先在系统环境变量中设置 {key_env} 为真实 Key；若你的客户端不做环境变量展开，也可直接把 ${{...}} 替换为实际 Key（注意别提交到公开仓库）。服务端会把 Bearer Key 转换为上游所需的 {} 凭证。", meta.auth_label)
+                                };
                                 view! {
                                     <div>
                                         <CodeBlock title="mcp.json（Cursor / VS Code）" code=code />
-                                        <p class="md-hint home-config-note">
-                                            {format!("请先在系统环境变量中设置 {key_env} 为真实 Key；若你的客户端不做环境变量展开，也可直接把 ${{...}} 替换为实际 Key（注意别提交到公开仓库）。")}
-                                        </p>
+                                        <p class="md-hint home-config-note">{note}</p>
                                     </div>
                                 }.into_any()
                             },
                             "stdio" => {
-                                let shell = format!(
-                                    "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\nexport {key_env}=\"<{key_hint}>\"\nweb-search-mcp --transport stdio --provider {p}"
+                                let shell = if optional {
+                                    format!(
+                                        "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\n# {key_env} 可选：{} 通常无需 API Key\nweb-search-mcp --transport stdio --provider {}",
+                                        meta.display_name, meta.id
+                                    )
+                                } else {
+                                    format!(
+                                        "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\nexport {key_env}=\"<{key_env}>\"\nweb-search-mcp --transport stdio --provider {}",
+                                        meta.id
+                                    )
+                                };
+                                let mut env_map = serde_json::Map::new();
+                                env_map.insert(
+                                    key_env.clone(),
+                                    serde_json::Value::String(if optional { "<可选，无需 Key 可留空>".into() } else { format!("<{key_env}>") }),
                                 );
                                 let value = serde_json::json!({
                                     "mcpServers": {
                                         server_name: {
                                             "command": "web-search-mcp",
-                                            "args": ["--transport", "stdio", "--provider", p],
-                                            "env": {
-                                                key_env: format!("<{key_hint}>")
-                                            }
+                                            "args": ["--transport", "stdio", "--provider", meta.id],
+                                            "env": serde_json::Value::Object(env_map),
                                         }
                                     }
                                 });
                                 let json_code = serde_json::to_string_pretty(&value).unwrap_or_default();
+                                let note = if optional {
+                                    format!("stdio 模式从启动时的环境变量读取固定 Key：{key_env} 对 {} 是可选的（{}）；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。", meta.display_name, meta.auth_label)
+                                } else {
+                                    format!("stdio 模式只读取启动时的环境变量 {key_env} 作为固定 Key（上游鉴权：{}）；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。", meta.auth_label)
+                                };
                                 view! {
                                     <div>
                                         <CodeBlock title="本地直接运行" code=shell />
                                         <CodeBlock title="或写入客户端 mcp.json 的 stdio 配置" code=json_code />
-                                        <p class="md-hint home-config-note">
-                                            "stdio 模式只读取启动时的环境变量作为固定 Key（DEEPSEEK_API_KEY 或 BRAVE_API_KEY）；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。"
-                                        </p>
+                                        <p class="md-hint home-config-note">{note}</p>
                                     </div>
                                 }.into_any()
                             },
                             _ => {
-                                let curl = format!(
-                                    "export {key_env}=\"<{key_hint}>\"\n\ncurl -s -X POST {url} \\\n  -H \"Authorization: Bearer ${key_env}\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{}}}}'"
-                                );
+                                let banner_sub = if optional {
+                                    format!("该供应商上游鉴权为「{}」，无需 API Key 即可调用；若实例额外配置了访问凭证，也可携带 Authorization: Bearer 头。", meta.auth_label)
+                                } else {
+                                    format!("HTTP 模式下，API Key 每次请求由客户端的 Authorization: Bearer 头提供（上游鉴权：{}），服务端不保存任何密钥。", meta.auth_label)
+                                };
                                 view! {
-                                    <div>
-                                        <div class="md-banner home-url-banner">
-                                            <Icon name="info" />
-                                            <div>
-                                                <strong>"端点地址："</strong>
-                                                <code>{url.clone()}</code>
-                                                <div class="home-url-banner-sub">
-                                                    "HTTP 模式下，API Key 每次请求由客户端的 Authorization: Bearer 头提供，服务端不保存任何密钥。"
-                                                </div>
-                                            </div>
+                                    <div class="md-banner home-url-banner">
+                                        <Icon name="info" />
+                                        <div>
+                                            <strong>"端点地址："</strong>
+                                            <code>{url.clone()}</code>
+                                            <div class="home-url-banner-sub">{banner_sub}</div>
                                         </div>
-                                        <CodeBlock title="用 curl 直接列出工具（自检连通性）" code=curl />
                                     </div>
                                 }.into_any()
                             }
-                        }
+                        };
+
+                        let curl = if optional {
+                            format!(
+                                "curl -s -X POST {url} \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{}}}}'\n# {} 无需 Key（可选环境变量 {key_env}）；如实例开启鉴权可附加：-H \"Authorization: Bearer ${{key_env}}\"",
+                                meta.display_name, key_env = key_env
+                            )
+                        } else {
+                            format!(
+                                "export {key_env}=\"<{key_env}>\"\n\ncurl -s -X POST {url} \\\n  -H \"Authorization: Bearer ${key_env}\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{}}}}'"
+                            )
+                        };
+
+                        view! {
+                            <div>
+                                {tab_view}
+                                <CodeBlock title="curl 直接列出工具（自检当前端点连通性）" code=curl />
+                            </div>
+                        }.into_any()
                     }}
                 </div>
             </div>

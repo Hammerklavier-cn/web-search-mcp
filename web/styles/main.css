@@ -205,6 +205,8 @@ code:not(pre code) {
   color: var(--md-on-surface-variant);
   font-weight: 500;
   font-size: 0.92rem;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .md-nav-link:hover { background: var(--md-surface-container); text-decoration: none; }
@@ -426,6 +428,7 @@ code:not(pre code) {
   color: var(--md-on-tertiary-container);
   margin-bottom: 1.25rem;
 }
+.md-banner > div { min-width: 0; overflow-wrap: anywhere; }
 .md-banner-warn { background: var(--md-warn-container); color: var(--md-on-warn-container); }
 .md-banner-error { background: var(--md-error-container); color: var(--md-on-error-container); }
 
@@ -467,7 +470,7 @@ code:not(pre code) {
   .md-nav-link { padding: 0.4rem 0.7rem; font-size: 0.86rem; }
 }
 @media (max-width: 560px) {
-  .md-grid-2, .md-grid-3, .md-grid-4 { grid-template-columns: 1fr; }
+  .md-grid-2, .md-grid-3, .md-grid-4 { grid-template-columns: minmax(0, 1fr); }
   .md-main { padding: 1.5rem 1rem 3rem; }
   .md-card, .md-card-outlined, .md-card-elevated { padding: 1.15rem; border-radius: var(--md-radius-md); }
 }

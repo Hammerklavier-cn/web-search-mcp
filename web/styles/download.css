@@ -347,7 +347,7 @@
 
 @media (max-width: 980px) {
   .dl-main-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -355,7 +355,7 @@
   .dl-kind-grid,
   .dl-tag-grid,
   .dl-field-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
