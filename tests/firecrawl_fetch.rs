@@ -4,9 +4,11 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::error::Error;
-use web_search_mcp::provider::firecrawl::FirecrawlProvider;
+use web_search_mcp::provider::firecrawl::{FirecrawlProvider, KEYLESS_KEY};
 use web_search_mcp::provider::{FetchProvider, FetchRequest};
 use web_search_mcp::upstream::{UpstreamClient, UpstreamConfig};
 use wiremock::matchers::{body_json, header, method, path};
@@ -64,6 +66,99 @@ async fn posts_url_and_markdown_format_and_maps_response() {
         .unwrap();
     assert_eq!(resp.title, "Page Title");
     assert_eq!(resp.content, "# Page Title\n\nBody content.");
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "Bearer fc-fetch-key"
+    );
+}
+
+#[tokio::test]
+async fn keyless_scrape_omits_authorization() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SCRAPE_PATH))
+        .and(header("accept", "application/json"))
+        .and(body_json(serde_json::json!({
+            "url": "https://example.com/page",
+            "formats": ["markdown"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "success": true,
+            "data": {
+                "markdown": "# Page Title\n\nBody content.",
+                "metadata": {"title": "Page Title"}
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let resp = provider(&server.uri())
+        .fetch(&ApiKey::new(KEYLESS_KEY), &req("https://example.com/page"))
+        .await
+        .unwrap();
+    assert_eq!(resp.title, "Page Title");
+    assert_eq!(resp.content, "# Page Title\n\nBody content.");
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0].headers.get("authorization").is_none(),
+        "keyless Firecrawl request must omit Authorization completely"
+    );
+}
+
+#[tokio::test]
+async fn keyless_scrape_429_fails_fast_without_retry_and_upgrade_hint() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SCRAPE_PATH))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "60")
+                .set_body_json(serde_json::json!({
+                    "success": false,
+                    "error": "Rate limit exceeded"
+                })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let start = Instant::now();
+    let err = provider(&server.uri())
+        .fetch(&ApiKey::new(KEYLESS_KEY), &req("https://example.com/page"))
+        .await
+        .unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "keyless 429 must fail after one attempt, took {elapsed:?}"
+    );
+    assert!(!err.is_retryable(), "{err:?}");
+    let rendered = err.to_string();
+    assert!(rendered.contains("Firecrawl API key"), "{rendered}");
+    match &err {
+        Error::Upstream {
+            status,
+            retry_after,
+            retryable,
+            ..
+        } => {
+            assert_eq!(*status, 429);
+            assert_eq!(*retry_after, Some(Duration::from_secs(60)));
+            assert_eq!(*retryable, Some(false));
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
 }
 
 #[tokio::test]

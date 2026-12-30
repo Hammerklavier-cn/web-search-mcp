@@ -11,10 +11,22 @@
 //! - `POST {base}/extract` — extract cleaned page content from one or more URLs
 //!   (up to 20 URLs per request; this adapter sends one).
 //!
-//! Auth: `Authorization: Bearer <key>` on every request (e.g.
-//! `Bearer tvly-YOUR_API_KEY`). `UpstreamClient::post_json` sends
-//! `Authorization: Bearer ...`, `Content-Type: application/json` and
-//! `Accept: application/json`. Never log the key or request bodies.
+//! # Auth: API key or official keyless access
+//!
+//! - **Keyed** (`Bearer tvly-...`): `UpstreamClient::post_json` sends
+//!   `Authorization: Bearer ...`, `Content-Type: application/json` and
+//!   `Accept: application/json`.
+//! - **Keyless** (sentinel [`KEYLESS_KEY`], substituted by the tool layer when
+//!   the client omits `Authorization`): requests omit `Authorization`
+//!   completely and send `X-Tavily-Access-Mode: keyless` instead. Both
+//!   `POST /search` and `POST /extract` support this mode (verified against
+//!   <https://docs.tavily.com/documentation/keyless>). The sentinel is local
+//!   only and never sent upstream. Keyless is free but rate-limited per
+//!   egress IP; hitting the cap returns HTTP 429, so internal rate-limit
+//!   retries are disabled for keyless calls (`post_json_headers_policy(...,
+//!   false)`) and 429/401/403 errors are decorated with upgrade guidance.
+//!
+//! Never log the key or request bodies.
 //!
 //! ## `POST /search` request body (verified)
 //! - `query` (string, required): the search query. Local limit: 1..=10000
@@ -105,6 +117,15 @@ use crate::provider::{
     SearchResult,
 };
 use crate::upstream::UpstreamClient;
+
+/// Local sentinel key used when the client omits `Authorization` (keyless
+/// access). Never sent upstream; used only for local cache/rate-limit bucketing.
+pub const KEYLESS_KEY: &str = "tavily-keyless";
+
+/// Whether `key` is the local keyless sentinel.
+fn is_keyless(key: &ApiKey) -> bool {
+    key.secret() == KEYLESS_KEY
+}
 
 /// Maximum query length accepted locally (same as the unified request limit).
 const MAX_QUERY_CHARS: usize = 10_000;
@@ -256,11 +277,25 @@ impl TavilyProvider {
             exclude_domains: opts.exclude_domains.as_deref(),
             include_raw_content: req.need_content.then_some("markdown"),
         };
-        let vendor: VendorSearchResponse = self
-            .client
-            .post_json(&self.search_url(), key, &body)
-            .await
-            .map_err(normalize_upstream_error)?;
+        let url = self.search_url();
+        let response = if is_keyless(key) {
+            self.client
+                .post_json_headers_policy(
+                    &url,
+                    &[(
+                        reqwest::header::HeaderName::from_static("x-tavily-access-mode"),
+                        "keyless".to_string(),
+                    )],
+                    &body,
+                    false,
+                )
+                .await
+        } else {
+            self.client.post_json(&url, key, &body).await
+        };
+        let vendor: VendorSearchResponse = response
+            .map_err(normalize_upstream_error)
+            .map_err(|e| keyless_error(key, e))?;
         let results = vendor
             .results
             .into_iter()
@@ -480,6 +515,42 @@ fn normalize_upstream_error(err: Error) -> Error {
     }
 }
 
+/// Decorate keyless upstream failures with actionable upgrade guidance.
+/// `normalize_upstream_error` runs first; keyed errors pass through unchanged.
+fn keyless_error(key: &ApiKey, err: Error) -> Error {
+    if !is_keyless(key) {
+        return err;
+    }
+    let Error::Upstream {
+        status,
+        code,
+        message,
+        retry_after,
+        retryable,
+    } = err
+    else {
+        return err;
+    };
+    if matches!(status, 401 | 403 | 429) {
+        return Error::Upstream {
+            status,
+            code,
+            message: format!(
+                "{message} (Tavily keyless access limit reached for this server's egress IP; retry later or provide a Tavily API key via Authorization: Bearer / TAVILY_API_KEY — free tier is 1,000 credits/month, no credit card required)"
+            ),
+            retry_after,
+            retryable: Some(false),
+        };
+    }
+    Error::Upstream {
+        status,
+        code,
+        message,
+        retry_after,
+        retryable,
+    }
+}
+
 #[async_trait]
 impl SearchProvider for TavilyProvider {
     async fn search(&self, key: &ApiKey, req: &SearchRequest) -> Result<SearchResponse, Error> {
@@ -497,11 +568,25 @@ impl FetchProvider for TavilyProvider {
             extract_depth: "basic",
             format: "markdown",
         };
-        let vendor: VendorExtractResponse = self
-            .client
-            .post_json(&self.extract_url(), key, &body)
-            .await
-            .map_err(normalize_upstream_error)?;
+        let url = self.extract_url();
+        let response = if is_keyless(key) {
+            self.client
+                .post_json_headers_policy(
+                    &url,
+                    &[(
+                        reqwest::header::HeaderName::from_static("x-tavily-access-mode"),
+                        "keyless".to_string(),
+                    )],
+                    &body,
+                    false,
+                )
+                .await
+        } else {
+            self.client.post_json(&url, key, &body).await
+        };
+        let vendor: VendorExtractResponse = response
+            .map_err(normalize_upstream_error)
+            .map_err(|e| keyless_error(key, e))?;
         if let Some(result) = vendor
             .results
             .iter()

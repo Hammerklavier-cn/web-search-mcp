@@ -7,10 +7,22 @@
 //! Firecrawl v1 endpoints were retired (HTTP 410 `ENDPOINT_REMOVED`); this
 //! adapter uses **v2** only.
 //!
-//! Authentication: `Authorization: Bearer <key>` on every request (handled by
-//! `UpstreamClient::post_json`). Firecrawl also offers a small keyless tier,
-//! but this server always requires a key (HTTP Bearer header or
-//! `FIRECRAWL_API_KEY` in stdio mode). Never log the key.
+//! # Authentication: API key or official keyless access
+//!
+//! - **Keyed**: `Authorization: Bearer <key>` on every request (handled by
+//!   `UpstreamClient::post_json`).
+//! - **Keyless** (sentinel [`KEYLESS_KEY`], substituted by the tool layer when
+//!   the client omits `Authorization`): requests omit `Authorization`
+//!   completely — sending an empty Bearer or a sentinel returns HTTP 401
+//!   (verified against <https://docs.firecrawl.dev/authentication>). Both
+//!   `POST /v2/search` and `POST /v2/scrape` work keyless. The sentinel is
+//!   local only and never sent upstream. Keyless is free but capped per egress
+//!   IP per day (requests/day and credits/day); exceeding a cap returns HTTP
+//!   429, so internal rate-limit retries are disabled for keyless calls
+//!   (`post_json_headers_policy(..., false)`) and 429/401/403 errors are
+//!   decorated with upgrade guidance.
+//!
+//! Never log the key.
 //!
 //! ## Search: `POST {base}/v2/search`
 //!
@@ -97,6 +109,15 @@ use crate::provider::{
     SearchResult,
 };
 use crate::upstream::UpstreamClient;
+
+/// Local sentinel key used when the client omits `Authorization` (keyless
+/// access). Never sent upstream; used only for local cache/rate-limit bucketing.
+pub const KEYLESS_KEY: &str = "firecrawl-keyless";
+
+/// Whether `key` is the local keyless sentinel.
+fn is_keyless(key: &ApiKey) -> bool {
+    key.secret() == KEYLESS_KEY
+}
 
 /// Maximum query length accepted by Firecrawl Search (OpenAPI `maxLength`).
 const MAX_QUERY_CHARS: usize = 500;
@@ -345,6 +366,42 @@ struct VendorScrapeRequest<'a> {
     formats: [&'static str; 1],
 }
 
+/// Decorate keyless upstream failures with actionable upgrade guidance. Keyed
+/// errors pass through unchanged.
+fn keyless_error(key: &ApiKey, err: Error) -> Error {
+    if !is_keyless(key) {
+        return err;
+    }
+    let Error::Upstream {
+        status,
+        code,
+        message,
+        retry_after,
+        retryable,
+    } = err
+    else {
+        return err;
+    };
+    if matches!(status, 401 | 403 | 429) {
+        return Error::Upstream {
+            status,
+            code,
+            message: format!(
+                "{message} (Firecrawl keyless per-IP daily quota or rate limit reached; retry later or provide a Firecrawl API key via Authorization: Bearer / FIRECRAWL_API_KEY)"
+            ),
+            retry_after,
+            retryable: Some(false),
+        };
+    }
+    Error::Upstream {
+        status,
+        code,
+        message,
+        retry_after,
+        retryable,
+    }
+}
+
 /// Map a 2xx Firecrawl body with `success: false` (or a non-empty `error`
 /// string) into an `Error::Upstream` (status 200) without exposing the key.
 fn check_vendor_success(
@@ -427,10 +484,15 @@ impl SearchProvider for FirecrawlProvider {
                 formats: ["markdown"],
             }),
         };
-        let vendor: VendorResponse = self
-            .client
-            .post_json(&self.search_url(), key, &body)
-            .await?;
+        let url = self.search_url();
+        let response = if is_keyless(key) {
+            self.client
+                .post_json_headers_policy(&url, &[], &body, false)
+                .await
+        } else {
+            self.client.post_json(&url, key, &body).await
+        };
+        let vendor: VendorResponse = response.map_err(|e| keyless_error(key, e))?;
         let VendorResponse {
             success,
             error,
@@ -542,10 +604,15 @@ impl FetchProvider for FirecrawlProvider {
             url: &req.url,
             formats: ["markdown"],
         };
-        let vendor: VendorScrapeResponse = self
-            .client
-            .post_json(&self.scrape_url(), key, &body)
-            .await?;
+        let url = self.scrape_url();
+        let response = if is_keyless(key) {
+            self.client
+                .post_json_headers_policy(&url, &[], &body, false)
+                .await
+        } else {
+            self.client.post_json(&url, key, &body).await
+        };
+        let vendor: VendorScrapeResponse = response.map_err(|e| keyless_error(key, e))?;
         let VendorScrapeResponse {
             success,
             error,

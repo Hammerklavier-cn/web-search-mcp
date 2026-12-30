@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use web_search_mcp::credentials::ApiKey;
 use web_search_mcp::error::Error;
 use web_search_mcp::provider::tavily::{
-    TavilyProvider, TavilySearchOptions, validate_options, validate_request,
+    KEYLESS_KEY, TavilyProvider, TavilySearchOptions, validate_options, validate_request,
 };
 use web_search_mcp::provider::{SearchProvider, SearchRequest};
 use web_search_mcp::upstream::{UpstreamClient, UpstreamConfig};
@@ -107,6 +107,111 @@ async fn post_search_with_bearer_and_mapping() {
         "Tavily score is not rerank_score"
     );
     assert!(hit.authority.is_none());
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "Bearer tavily-test-key"
+    );
+    assert!(
+        requests[0].headers.get("x-tavily-access-mode").is_none(),
+        "keyed request must not send keyless access-mode header"
+    );
+
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn keyless_search_sends_access_mode_and_no_authorization() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH_PATH))
+        .and(header("x-tavily-access-mode", "keyless"))
+        .and(header("accept", "application/json"))
+        .and(body_partial_json(json!({
+            "query": "rust async",
+            "include_favicon": true
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sample_tavily_response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let resp = provider(&server.uri())
+        .search(&ApiKey::new(KEYLESS_KEY), &req("rust async"))
+        .await
+        .unwrap();
+    assert_eq!(resp.results.len(), 1);
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("x-tavily-access-mode")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "keyless"
+    );
+    assert!(
+        requests[0].headers.get("authorization").is_none(),
+        "keyless request must not send Authorization upstream"
+    );
+
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn keyless_429_fails_fast_without_retry_and_upgrade_hint() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH_PATH))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "60")
+                .set_body_json(json!({
+                    "detail": {"error": "Rate limit exceeded"}
+                })),
+        )
+        .expect(1) // keyless 429 must not be retried internally
+        .mount(&server)
+        .await;
+
+    let start = Instant::now();
+    let err = provider(&server.uri())
+        .search(&ApiKey::new(KEYLESS_KEY), &req("q"))
+        .await
+        .unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "keyless 429 must fail after one attempt, took {elapsed:?}"
+    );
+    assert!(!err.is_retryable(), "{err:?}");
+    let rendered = err.to_string();
+    assert!(rendered.contains("Tavily keyless"), "{rendered}");
+    assert!(rendered.contains("Tavily API key"), "{rendered}");
+    assert!(rendered.contains("1,000 credits/month"), "{rendered}");
+    match &err {
+        Error::Upstream {
+            status,
+            retry_after,
+            retryable,
+            ..
+        } => {
+            assert_eq!(*status, 429);
+            assert_eq!(*retry_after, Some(Duration::from_secs(60)));
+            assert_eq!(*retryable, Some(false));
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
 
     server.verify().await;
 }

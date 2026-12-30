@@ -136,7 +136,7 @@ async fn tavily_endpoint_lists_tools_and_calls_search_and_fetch() {
 }
 
 #[tokio::test]
-async fn tavily_missing_key_and_bad_params_are_protocol_errors() {
+async fn tavily_invalid_params_are_protocol_errors_with_zero_upstream_calls() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -147,38 +147,33 @@ async fn tavily_missing_key_and_bad_params_are_protocol_errors() {
     let ctx = tavily_ctx(&upstream.uri());
     let (addr, server) = common::spawn_http_server(ctx).await;
 
-    let no_key = common::mcp_client(&format!("http://{addr}/tavily"), None).await;
-    assert!(
-        no_key
-            .call_tool(call("web_search", json!({"query": "x"})))
-            .await
-            .is_err()
-    );
-    assert!(
-        no_key
-            .call_tool(call("web_fetch", json!({"url": "https://example.com"})))
-            .await
-            .is_err()
-    );
-    no_key.cancel().await.unwrap();
-
-    let with_key =
-        common::mcp_client(&format!("http://{addr}/tavily"), Some("tavily-user-key")).await;
-    for (name, args) in [
-        ("web_search", json!({"query": "x", "count": 21})),
-        ("web_search", json!({"query": "x", "count": 0})),
-        ("web_search", json!({"query": "   "})),
-        ("web_search", json!({"query": "x", "search_depth": "deep"})),
-        ("web_search", json!({"query": "x", "topic": "sports"})),
-        ("web_search", json!({"query": "x", "time_range": "decade"})),
-        ("web_fetch", json!({"url": "not a url"})),
+    // Invalid params are rejected locally for both keyless and keyed clients.
+    for (client, label) in [
+        (
+            common::mcp_client(&format!("http://{addr}/tavily"), None).await,
+            "keyless",
+        ),
+        (
+            common::mcp_client(&format!("http://{addr}/tavily"), Some("tavily-user-key")).await,
+            "keyed",
+        ),
     ] {
-        assert!(
-            with_key.call_tool(call(name, args)).await.is_err(),
-            "{name} invalid params must be a protocol error"
-        );
+        for (name, args) in [
+            ("web_search", json!({"query": "x", "count": 21})),
+            ("web_search", json!({"query": "x", "count": 0})),
+            ("web_search", json!({"query": "   "})),
+            ("web_search", json!({"query": "x", "search_depth": "deep"})),
+            ("web_search", json!({"query": "x", "topic": "sports"})),
+            ("web_search", json!({"query": "x", "time_range": "decade"})),
+            ("web_fetch", json!({"url": "not a url"})),
+        ] {
+            assert!(
+                client.call_tool(call(name, args)).await.is_err(),
+                "{label} {name} invalid params must be a protocol error"
+            );
+        }
+        client.cancel().await.unwrap();
     }
-    with_key.cancel().await.unwrap();
 
     upstream.verify().await;
     server.abort();
