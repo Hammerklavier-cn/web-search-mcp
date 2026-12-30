@@ -130,11 +130,36 @@ impl UpstreamClient {
         key: &ApiKey,
         body: &B,
     ) -> Result<R, Error> {
+        self.post_json_headers(
+            url,
+            &[(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", key.secret()),
+            )],
+            body,
+        )
+        .await
+    }
+
+    /// POST JSON with arbitrary auth / custom headers (e.g. `x-api-key` for Exa,
+    /// `X-API-KEY` for Serper, or extra format headers). Callers construct the
+    /// header values from `key.secret()` locally and must NEVER log them.
+    /// Same retry policy as `post_json`. Always sends `Accept: application/json`.
+    pub async fn post_json_headers<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        url: &str,
+        headers: &[(reqwest::header::HeaderName, String)],
+        body: &B,
+    ) -> Result<R, Error> {
         self.execute(url, || {
-            self.http
+            let mut req = self
+                .http
                 .post(url)
-                .header("Authorization", format!("Bearer {}", key.secret()))
-                .json(body)
+                .header(reqwest::header::ACCEPT, "application/json");
+            for (name, value) in headers {
+                req = req.header(name.clone(), value.clone());
+            }
+            req.json(body)
         })
         .await
     }
@@ -148,12 +173,28 @@ impl UpstreamClient {
         header_value: &str,
         query: &[(String, String)],
     ) -> Result<R, Error> {
+        self.get_json_headers(url, &[(header_name, header_value.to_string())], query)
+            .await
+    }
+
+    /// GET with query parameters and multiple custom headers (e.g. Bearer token
+    /// plus `X-Return-Format` for Jina Reader). Always sends
+    /// `Accept: application/json`; never logs headers. Same retry policy.
+    pub async fn get_json_headers<R: DeserializeOwned>(
+        &self,
+        url: &str,
+        headers: &[(reqwest::header::HeaderName, String)],
+        query: &[(String, String)],
+    ) -> Result<R, Error> {
         self.execute(url, || {
-            self.http
+            let mut req = self
+                .http
                 .get(url)
-                .header(header_name.clone(), header_value)
-                .header(reqwest::header::ACCEPT, "application/json")
-                .query(query)
+                .header(reqwest::header::ACCEPT, "application/json");
+            for (name, value) in headers {
+                req = req.header(name.clone(), value.clone());
+            }
+            req.query(query)
         })
         .await
     }

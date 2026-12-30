@@ -77,7 +77,282 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
         mcp = mcp.route_service("/brave", service);
     }
 
-    #[cfg(not(feature = "deepseek"))]
+    #[cfg(feature = "tavily")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_tavily::TavilyTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/tavily", service);
+    }
+
+    #[cfg(feature = "kagi")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_kagi::KagiTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/kagi", service);
+    }
+
+    #[cfg(feature = "firecrawl")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_firecrawl::FirecrawlTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/firecrawl", service);
+    }
+
+    #[cfg(feature = "exa")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_exa::ExaTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/exa", service);
+    }
+
+    #[cfg(feature = "bocha")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_bocha::BochaTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/bocha", service);
+    }
+
+    #[cfg(feature = "zhipu")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_zhipu::ZhipuTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/zhipu", service);
+    }
+
+    #[cfg(feature = "serper")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_serper::SerperTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/serper", service);
+    }
+
+    #[cfg(feature = "youcom")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_youcom::YoucomTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/youcom", service);
+    }
+
+    #[cfg(feature = "linkup")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_linkup::LinkupTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/linkup", service);
+    }
+
+    #[cfg(feature = "jina")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || Ok(crate::tools_jina::JinaTools::new(tools_ctx.clone(), None)),
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/jina", service);
+    }
+
+    #[cfg(feature = "searxng")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_searxng::SearxngTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/searxng", service);
+    }
+
+    #[cfg(not(any(
+        feature = "deepseek",
+        feature = "brave",
+        feature = "tavily",
+        feature = "kagi",
+        feature = "firecrawl",
+        feature = "exa",
+        feature = "bocha",
+        feature = "zhipu",
+        feature = "serper",
+        feature = "youcom",
+        feature = "linkup",
+        feature = "jina",
+        feature = "searxng"
+    )))]
     let _ = &allowed_hosts;
 
     let mcp = mcp.layer(tower::limit::ConcurrencyLimitLayer::new(

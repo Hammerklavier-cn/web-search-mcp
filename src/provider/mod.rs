@@ -7,8 +7,19 @@
 //! Vendor-specific quality signals (DeepSeek `rerank_score`, `authority`, ...)
 //! are preserved as optional fields so clients can use them when present.
 
+pub mod bocha;
 pub mod brave;
 pub mod deepseek;
+pub mod exa;
+pub mod firecrawl;
+pub mod jina;
+pub mod kagi;
+pub mod linkup;
+pub mod searxng;
+pub mod serper;
+pub mod tavily;
+pub mod youcom;
+pub mod zhipu;
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
@@ -208,6 +219,158 @@ pub trait ImageSearchProvider: Send + Sync {
         key: &ApiKey,
         req: &ImageSearchRequest,
     ) -> Result<ImageSearchResponse, Error>;
+}
+
+// ---------------------------------------------------------------------------
+// Provider UI / metadata registry (feature-gated, non-sensitive)
+// ---------------------------------------------------------------------------
+
+/// Non-sensitive provider metadata for `/api/info` and the embedded web UI.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ProviderMeta {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub path: &'static str,
+    pub tools: &'static [&'static str],
+    pub key_env: &'static str,
+    pub auth_label: &'static str,
+    pub description: &'static str,
+}
+
+/// Providers compiled into this binary, in display order.
+pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
+    vec![
+        #[cfg(feature = "deepseek")]
+        ProviderMeta {
+            id: "deepseek",
+            display_name: "DeepSeek",
+            path: "/deepseek",
+            tools: &["web_search", "image_search", "web_fetch"],
+            key_env: "DEEPSEEK_API_KEY",
+            auth_label: "Bearer",
+            description: "网页搜索、文生图/以图搜图与网页抓取，附相关性评分与权威度。",
+        },
+        #[cfg(feature = "brave")]
+        ProviderMeta {
+            id: "brave",
+            display_name: "Brave Search",
+            path: "/brave",
+            tools: &["web_search"],
+            key_env: "BRAVE_API_KEY",
+            auth_label: "X-Subscription-Token",
+            description: "独立索引网页搜索（X-Subscription-Token 鉴权），无公开抓取端点。",
+        },
+        #[cfg(feature = "tavily")]
+        ProviderMeta {
+            id: "tavily",
+            display_name: "Tavily",
+            path: "/tavily",
+            tools: &["web_search", "web_fetch"],
+            key_env: "TAVILY_API_KEY",
+            auth_label: "Bearer",
+            description: "面向 LLM 的网页搜索与网页正文提取（Search + Extract）。",
+        },
+        #[cfg(feature = "kagi")]
+        ProviderMeta {
+            id: "kagi",
+            display_name: "Kagi",
+            path: "/kagi",
+            tools: &["web_search", "web_fetch"],
+            key_env: "KAGI_API_KEY",
+            auth_label: "Bearer",
+            description: "Kagi 高质量搜索与正文提取（Search API + Extract）。",
+        },
+        #[cfg(feature = "firecrawl")]
+        ProviderMeta {
+            id: "firecrawl",
+            display_name: "Firecrawl",
+            path: "/firecrawl",
+            tools: &["web_search", "web_fetch"],
+            key_env: "FIRECRAWL_API_KEY",
+            auth_label: "Bearer",
+            description: "Firecrawl 网页搜索与网页转 Markdown 抓取。",
+        },
+        #[cfg(feature = "exa")]
+        ProviderMeta {
+            id: "exa",
+            display_name: "Exa",
+            path: "/exa",
+            tools: &["web_search", "web_fetch"],
+            key_env: "EXA_API_KEY",
+            auth_label: "x-api-key",
+            description: "Exa 语义/神经搜索与网页内容获取（客户端 Bearer Key 转为 x-api-key 头）。",
+        },
+        #[cfg(feature = "bocha")]
+        ProviderMeta {
+            id: "bocha",
+            display_name: "Bocha",
+            path: "/bocha",
+            tools: &["web_search"],
+            key_env: "BOCHA_API_KEY",
+            auth_label: "Bearer",
+            description: "博查 AI 网页搜索，支持长摘要（summary）。",
+        },
+        #[cfg(feature = "zhipu")]
+        ProviderMeta {
+            id: "zhipu",
+            display_name: "智谱 Web Search",
+            path: "/zhipu",
+            tools: &["web_search"],
+            key_env: "ZHIPU_API_KEY",
+            auth_label: "Bearer",
+            description: "智谱 AI 网页搜索（open.bigmodel.cn web_search 接口）。",
+        },
+        #[cfg(feature = "serper")]
+        ProviderMeta {
+            id: "serper",
+            display_name: "Serper (Google)",
+            path: "/serper",
+            tools: &["web_search", "image_search"],
+            key_env: "SERPER_API_KEY",
+            auth_label: "X-API-KEY",
+            description: "Serper.dev Google 网页搜索与图片搜索（X-API-KEY 鉴权）。",
+        },
+        #[cfg(feature = "youcom")]
+        ProviderMeta {
+            id: "youcom",
+            display_name: "You.com",
+            path: "/youcom",
+            tools: &["web_search"],
+            key_env: "YOUCOM_API_KEY",
+            auth_label: "X-API-Key",
+            description: "You.com Search API（X-API-Key 头，GET 请求）。",
+        },
+        #[cfg(feature = "linkup")]
+        ProviderMeta {
+            id: "linkup",
+            display_name: "Linkup",
+            path: "/linkup",
+            tools: &["web_search"],
+            key_env: "LINKUP_API_KEY",
+            auth_label: "Bearer",
+            description: "Linkup 搜索 API，支持返回长正文片段。",
+        },
+        #[cfg(feature = "jina")]
+        ProviderMeta {
+            id: "jina",
+            display_name: "Jina Reader / Search",
+            path: "/jina",
+            tools: &["web_search", "web_fetch"],
+            key_env: "JINA_API_KEY",
+            auth_label: "Bearer",
+            description: "Jina Reader 网页抓取转 Markdown（r.jina.ai）与 Jina 搜索（s.jina.ai）。",
+        },
+        #[cfg(feature = "searxng")]
+        ProviderMeta {
+            id: "searxng",
+            display_name: "SearXNG",
+            path: "/searxng",
+            tools: &["web_search"],
+            key_env: "SEARXNG_API_KEY",
+            auth_label: "可选（无需 Key）",
+            description: "自托管 SearXNG 元搜索，无需 API Key 也可调用。",
+        },
+    ]
 }
 
 // ---------------------------------------------------------------------------

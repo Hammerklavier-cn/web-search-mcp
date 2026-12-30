@@ -26,7 +26,7 @@ pub enum Error {
 
     /// No API key available for this request.
     #[error(
-        "missing API key: send `Authorization: Bearer <key>` (HTTP) or set DEEPSEEK_API_KEY / BRAVE_API_KEY (stdio)"
+        "missing API key: send `Authorization: Bearer <key>` (HTTP) or set the provider's <NAME>_API_KEY env var (stdio)"
     )]
     MissingCredentials,
 
@@ -88,32 +88,46 @@ impl Error {
     /// The fallback message is lossy-decoded and truncated to 512 chars so that
     /// huge HTML error pages do not flood tool results or logs.
     pub fn from_upstream(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Self {
-        #[derive(serde::Deserialize)]
-        struct Body {
-            error: Option<Inner>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Inner {
-            message: Option<String>,
-            detail: Option<String>,
-            code: Option<String>,
+        fn as_string(v: &serde_json::Value) -> Option<String> {
+            match v {
+                serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            }
         }
 
-        let parsed = serde_json::from_slice::<Body>(body)
-            .ok()
-            .and_then(|b| b.error);
-        let (message, code) = match parsed {
-            Some(inner) => (
-                inner
-                    .message
-                    .or(inner.detail)
-                    .unwrap_or_else(|| format!("HTTP {status}")),
-                inner.code,
-            ),
+        let val = serde_json::from_slice::<serde_json::Value>(body).ok();
+        let mut message = None;
+        let mut code = None;
+        if let Some(obj) = val.as_ref().and_then(|v| v.as_object()) {
+            if let Some(err) = obj.get("error") {
+                if let Some(inner) = err.as_object() {
+                    message = ["message", "detail", "msg"]
+                        .iter()
+                        .find_map(|k| inner.get(*k).and_then(as_string))
+                        .or_else(|| inner.get("detail").map(|d| d.to_string()));
+                    code = inner.get("code").and_then(as_string);
+                } else if let Some(s) = as_string(err) {
+                    message = Some(s);
+                }
+            }
+            if message.is_none() {
+                message = ["message", "msg"]
+                    .iter()
+                    .find_map(|k| obj.get(*k).and_then(as_string))
+                    .or_else(|| obj.get("detail").and_then(as_string));
+            }
+            if code.is_none() {
+                code = obj.get("code").and_then(as_string);
+            }
+        }
+        let (message, code) = match message {
+            Some(m) => (m, code),
+            None if code.is_some() => (format!("HTTP {status}"), code),
             None => {
                 let raw = String::from_utf8_lossy(body);
                 let truncated: String = raw.chars().take(512).collect();
-                (format!("HTTP {status}: {truncated}"), None)
+                (format!("HTTP {status}: {truncated}"), code)
             }
         };
         // Brave: 429 RATE_LIMITED is per-second (retry after reset); 429 QUOTA_LIMITED
@@ -184,6 +198,42 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_fastapi_and_generic_error_shapes() {
+        let detail = br#"{"detail":"Invalid API key"}"#;
+        let err = Error::from_upstream(401, None, detail);
+        assert_eq!(err.to_string(), "upstream HTTP 401: Invalid API key");
+
+        let top_msg = br#"{"message":"rate exceeded","code":42901}"#;
+        let err = Error::from_upstream(429, None, top_msg);
+        match err {
+            Error::Upstream { code, message, .. } => {
+                assert_eq!(code.as_deref(), Some("42901"));
+                assert_eq!(message, "rate exceeded");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let str_err = br#"{"error":"bad request"}"#;
+        assert_eq!(
+            Error::from_upstream(400, None, str_err).to_string(),
+            "upstream HTTP 400: bad request"
+        );
+
+        let arr_detail = br#"{"detail":[{"loc":["body","query"],"msg":"Field required"}]}"#;
+        assert!(
+            Error::from_upstream(422, None, arr_detail)
+                .to_string()
+                .contains("Field required")
+        );
+
+        let code_only = br#"{"code":"AUTH_FAILED"}"#;
+        assert_eq!(
+            Error::from_upstream(401, None, code_only).to_string(),
+            "upstream HTTP 401: HTTP 401"
+        );
     }
 
     #[test]

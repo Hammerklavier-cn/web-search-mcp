@@ -39,6 +39,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let key = match cli.provider {
                     ProviderKind::Deepseek => cli.deepseek_api_key.map(ApiKey::new),
                     ProviderKind::Brave => cli.brave_api_key.map(ApiKey::new),
+                    ProviderKind::Tavily => cli.tavily_api_key.map(ApiKey::new),
+                    ProviderKind::Kagi => cli.kagi_api_key.map(ApiKey::new),
+                    ProviderKind::Firecrawl => cli.firecrawl_api_key.map(ApiKey::new),
+                    ProviderKind::Exa => cli.exa_api_key.map(ApiKey::new),
+                    ProviderKind::Bocha => cli.bocha_api_key.map(ApiKey::new),
+                    ProviderKind::Zhipu => cli.zhipu_api_key.map(ApiKey::new),
+                    ProviderKind::Serper => cli.serper_api_key.map(ApiKey::new),
+                    ProviderKind::Youcom => cli.youcom_api_key.map(ApiKey::new),
+                    ProviderKind::Linkup => cli.linkup_api_key.map(ApiKey::new),
+                    ProviderKind::Jina => cli.jina_api_key.map(ApiKey::new),
+                    ProviderKind::Searxng => cli.searxng_api_key.map(ApiKey::new),
                 };
                 web_search_mcp::server::stdio::serve(ctx, cli.provider, key).await?;
             }

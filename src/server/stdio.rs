@@ -56,5 +56,203 @@ pub async fn serve(
                 Err("binary built without the `brave` feature".into())
             }
         }
+        ProviderKind::Tavily => {
+            #[cfg(feature = "tavily")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_tavily::TavilyTools;
+
+                let tools = TavilyTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "tavily"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `tavily` feature".into())
+            }
+        }
+        ProviderKind::Kagi => {
+            #[cfg(feature = "kagi")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_kagi::KagiTools;
+
+                let tools = KagiTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "kagi"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `kagi` feature".into())
+            }
+        }
+        ProviderKind::Firecrawl => {
+            #[cfg(feature = "firecrawl")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_firecrawl::FirecrawlTools;
+
+                let tools = FirecrawlTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "firecrawl"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `firecrawl` feature".into())
+            }
+        }
+        ProviderKind::Exa => {
+            #[cfg(feature = "exa")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_exa::ExaTools;
+
+                let tools = ExaTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "exa"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `exa` feature".into())
+            }
+        }
+        ProviderKind::Bocha => {
+            #[cfg(feature = "bocha")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_bocha::BochaTools;
+
+                let tools = BochaTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "bocha"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `bocha` feature".into())
+            }
+        }
+        ProviderKind::Zhipu => {
+            #[cfg(feature = "zhipu")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_zhipu::ZhipuTools;
+
+                let tools = ZhipuTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "zhipu"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `zhipu` feature".into())
+            }
+        }
+        ProviderKind::Serper => {
+            #[cfg(feature = "serper")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_serper::SerperTools;
+
+                let tools = SerperTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "serper"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `serper` feature".into())
+            }
+        }
+        ProviderKind::Youcom => {
+            #[cfg(feature = "youcom")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_youcom::YoucomTools;
+
+                let tools = YoucomTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "youcom"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `youcom` feature".into())
+            }
+        }
+        ProviderKind::Linkup => {
+            #[cfg(feature = "linkup")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_linkup::LinkupTools;
+
+                let tools = LinkupTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "linkup"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `linkup` feature".into())
+            }
+        }
+        ProviderKind::Jina => {
+            #[cfg(feature = "jina")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_jina::JinaTools;
+
+                let tools = JinaTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "jina"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `jina` feature".into())
+            }
+        }
+        ProviderKind::Searxng => {
+            #[cfg(feature = "searxng")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_searxng::SearxngTools;
+
+                let tools = SearxngTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "searxng"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `searxng` feature".into())
+            }
+        }
     }
 }

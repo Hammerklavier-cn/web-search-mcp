@@ -182,13 +182,8 @@ fn not_found() -> FileResponse {
 /// Build the web UI + `/api/info` router (without the MCP endpoints).
 pub fn router(ctx: Arc<AppContext>) -> Router {
     let cfg = ctx.cfg.clone();
-    let providers: Vec<&'static str> = [
-        #[cfg(feature = "deepseek")]
-        "deepseek",
-        #[cfg(feature = "brave")]
-        "brave",
-    ]
-    .to_vec();
+    let provider_details = crate::provider::enabled_providers_meta();
+    let providers: Vec<&'static str> = provider_details.iter().map(|m| m.id).collect();
 
     let mut app = Router::new().route(
         "/api/info",
@@ -201,6 +196,7 @@ pub fn router(ctx: Arc<AppContext>) -> Router {
                     "name": "web-search-mcp",
                     "version": env!("CARGO_PKG_VERSION"),
                     "providers": providers,
+                    "provider_details": provider_details,
                     "cache_enabled": cache_enabled,
                     "max_concurrency": max_concurrency,
                     "web_enabled": true,

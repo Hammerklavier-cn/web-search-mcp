@@ -8,10 +8,38 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-default = ["deepseek", "brave", "http", "stdio", "web"]
+default = [
+    "deepseek",
+    "brave",
+    "tavily",
+    "kagi",
+    "firecrawl",
+    "exa",
+    "bocha",
+    "zhipu",
+    "serper",
+    "youcom",
+    "linkup",
+    "jina",
+    "searxng",
+    "http",
+    "stdio",
+    "web",
+]
 # Search & fetch providers
 deepseek = []
 brave = []
+tavily = []
+kagi = []
+firecrawl = []
+exa = []
+bocha = []
+zhipu = []
+serper = []
+youcom = []
+linkup = []
+jina = []
+searxng = []
 # Transports
 http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]
 stdio = ["rmcp/transport-io"]

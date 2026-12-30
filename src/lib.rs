@@ -22,8 +22,30 @@ pub mod upstream;
 
 #[cfg(feature = "deepseek")]
 pub mod tools;
+#[cfg(feature = "bocha")]
+pub mod tools_bocha;
 #[cfg(feature = "brave")]
 pub mod tools_brave;
+#[cfg(feature = "exa")]
+pub mod tools_exa;
+#[cfg(feature = "firecrawl")]
+pub mod tools_firecrawl;
+#[cfg(feature = "jina")]
+pub mod tools_jina;
+#[cfg(feature = "kagi")]
+pub mod tools_kagi;
+#[cfg(feature = "linkup")]
+pub mod tools_linkup;
+#[cfg(feature = "searxng")]
+pub mod tools_searxng;
+#[cfg(feature = "serper")]
+pub mod tools_serper;
+#[cfg(feature = "tavily")]
+pub mod tools_tavily;
+#[cfg(feature = "youcom")]
+pub mod tools_youcom;
+#[cfg(feature = "zhipu")]
+pub mod tools_zhipu;
 
 #[cfg(any(feature = "http", feature = "stdio"))]
 pub mod server;
