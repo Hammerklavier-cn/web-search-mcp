@@ -15,6 +15,7 @@ pub mod firecrawl;
 pub mod jina;
 pub mod kagi;
 pub mod linkup;
+pub mod ollama;
 pub mod searxng;
 pub mod serper;
 pub mod tavily;
@@ -369,6 +370,16 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             key_env: "SEARXNG_API_KEY",
             auth_label: "可选（无需 Key）",
             description: "自托管 SearXNG 元搜索，无需 API Key 也可调用。",
+        },
+        #[cfg(feature = "ollama")]
+        ProviderMeta {
+            id: "ollama",
+            display_name: "Ollama Web Search",
+            path: "/ollama",
+            tools: &["web_search", "web_fetch"],
+            key_env: "OLLAMA_API_KEY",
+            auth_label: "Bearer",
+            description: "Ollama 官方云端网页搜索与网页抓取（ollama.com REST API），需免费 Ollama 账号 API Key，单次最多 10 条结果。",
         },
     ]
 }

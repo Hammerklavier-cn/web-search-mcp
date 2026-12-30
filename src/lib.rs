@@ -36,6 +36,8 @@ pub mod tools_jina;
 pub mod tools_kagi;
 #[cfg(feature = "linkup")]
 pub mod tools_linkup;
+#[cfg(feature = "ollama")]
+pub mod tools_ollama;
 #[cfg(feature = "searxng")]
 pub mod tools_searxng;
 #[cfg(feature = "serper")]

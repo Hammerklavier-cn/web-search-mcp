@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     ProviderKind::Linkup => cli.linkup_api_key.map(ApiKey::new),
                     ProviderKind::Jina => cli.jina_api_key.map(ApiKey::new),
                     ProviderKind::Searxng => cli.searxng_api_key.map(ApiKey::new),
+                    ProviderKind::Ollama => cli.ollama_api_key.map(ApiKey::new),
                 };
                 web_search_mcp::server::stdio::serve(ctx, cli.provider, key).await?;
             }

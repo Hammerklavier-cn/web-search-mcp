@@ -63,6 +63,10 @@ pub struct AppContext {
     pub searxng_fetch_limiter: RateLimiter,
     #[cfg(feature = "searxng")]
     pub searxng: crate::provider::searxng::SearxngProvider,
+    pub ollama_search_limiter: RateLimiter,
+    pub ollama_fetch_limiter: RateLimiter,
+    #[cfg(feature = "ollama")]
+    pub ollama: crate::provider::ollama::OllamaProvider,
     #[cfg(feature = "deepseek")]
     pub deepseek: crate::provider::deepseek::DeepSeekProvider,
     #[cfg(feature = "brave")]
@@ -159,6 +163,13 @@ impl AppContext {
             searxng: crate::provider::searxng::SearxngProvider::new(
                 upstream.clone(),
                 cfg.searxng_base_url.clone(),
+            ),
+            ollama_search_limiter: RateLimiter::new(cfg.ollama_search_qps, cfg.ollama_search_qps),
+            ollama_fetch_limiter: RateLimiter::new(cfg.ollama_fetch_qps, cfg.ollama_fetch_qps),
+            #[cfg(feature = "ollama")]
+            ollama: crate::provider::ollama::OllamaProvider::new(
+                upstream.clone(),
+                cfg.ollama_base_url.clone(),
             ),
             cache: Cache::new(&cfg.cache),
             #[cfg(feature = "deepseek")]
