@@ -130,6 +130,7 @@
 .guide-banner-p {
   margin: 0 0 0.55rem;
   font-size: 0.91rem;
+  overflow-wrap: anywhere;
 }
 .guide-banner-p:last-child {
   margin-bottom: 0;
@@ -155,6 +156,7 @@
 }
 .guide-list li {
   margin-bottom: 0.45rem;
+  overflow-wrap: anywhere;
 }
 .guide-list li:last-child {
   margin-bottom: 0;
@@ -204,10 +206,15 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.5rem;
 }
+.guide-toggle-grid > *,
+.guide-grid-2 > *,
+.guide-tune-grid > * {
+  min-width: 0;
+}
 
 @media (max-width: 980px) {
   .guide-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.25rem;
   }
   .guide-toc {
@@ -236,6 +243,6 @@
   .guide-grid-2,
   .guide-toggle-grid,
   .guide-tune-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

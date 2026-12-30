@@ -559,15 +559,16 @@ pub fn Download() -> impl IntoView {
                                     let tag = a.tag.clone();
                                     let top_dir = a.top_dir.clone();
 
+                                    let release_base = format!("{REPO_RELEASES}/download/{tag}");
                                     let download_cmd = if is_windows {
                                         format!(
                                             "$base = \"{url_base}\"\n$fn = \"{filename}\"\n\nInvoke-WebRequest -Uri \"$base/$fn\" -OutFile $fn\nInvoke-WebRequest -Uri \"$base/SHA256SUMS\" -OutFile \"SHA256SUMS\"\n\n# 对比本地哈希与发布方 SHA256SUMS 记录是否一致\n(Get-FileHash -Algorithm SHA256 \".\\{filename}\").Hash.ToLower()\nSelect-String -SimpleMatch \"{filename}\" \".\\SHA256SUMS\"",
-                                            url_base = format!("{REPO_RELEASES}/download/{tag}")
+                                            url_base = release_base
                                         )
                                     } else {
                                         format!(
                                             "BASE=\"{base}\"\nFILENAME=\"{filename}\"\n\ncurl -fLO \"$BASE/$FILENAME\"\ncurl -fLO \"$BASE/SHA256SUMS\"\n\n# 只校验当前下载的这个文件（SHA256SUMS 含全部产物）\ngrep -F \"  $FILENAME\" SHA256SUMS | sha256sum -c -",
-                                            base = format!("{REPO_RELEASES}/download/{tag}")
+                                            base = release_base
                                         )
                                     };
 

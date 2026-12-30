@@ -7,7 +7,9 @@ use leptos_router::components::A;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use crate::api::{InstanceInfo, current_origin, fetch_instance_info};
+use crate::api::{
+    InstanceInfo, ProviderMeta, current_origin, fetch_instance_info, key_optional, provider_path,
+};
 use crate::components::CopyButton;
 use crate::icons::Icon;
 
@@ -84,40 +86,85 @@ fn start_refresh(
 }
 
 #[component]
-fn ProviderCard(provider: &'static str, enabled: bool, origin: String) -> impl IntoView {
-    let endpoint = format!("{origin}/{provider}");
-    let path_label = format!("/{provider}");
+fn ProviderCard(meta: ProviderMeta, enabled: bool, origin: String) -> impl IntoView {
+    let path_label = provider_path(&meta);
+    let endpoint = format!("{}{}", origin.trim_end_matches('/'), path_label);
+    let display_name = if meta.display_name.is_empty() {
+        meta.id.clone()
+    } else {
+        meta.display_name.clone()
+    };
+    let tools = if meta.tools.is_empty() {
+        vec!["web_search".to_string()]
+    } else {
+        meta.tools.clone()
+    };
+    let auth_label = if meta.auth_label.is_empty() {
+        "Bearer".to_string()
+    } else {
+        meta.auth_label.clone()
+    };
+    let optional_key = key_optional(&meta);
+    let key_env = meta.key_env.clone();
+    let description = if meta.description.is_empty() {
+        format!("{display_name} MCP Streamable HTTP 端点，支持工具见上方标签。")
+    } else {
+        meta.description.clone()
+    };
+
     view! {
-        <div class="status-provider-card">
-            <div class="md-between md-row">
+        <article class="status-provider-card" data-provider-id=meta.id.clone()>
+            <div class="status-provider-head">
                 <div class="status-provider-name">
                     <span class={if enabled { "status-dot status-dot-ok" } else { "status-dot" }}></span>
-                    <strong>{provider}</strong>
+                    <strong>{display_name}</strong>
                 </div>
                 {if enabled {
-                    view! { <span class="md-badge md-badge-success">"已启用"</span> }.into_any()
+                    view! { <span class="md-badge md-badge-success status-enabled-badge">"已启用"</span> }.into_any()
                 } else {
-                    view! { <span class="md-badge">"未编译启用"</span> }.into_any()
+                    view! { <span class="md-badge status-enabled-badge">"未编译启用"</span> }.into_any()
                 }}
             </div>
+            <div class="status-subline">
+                <span class="md-badge">{meta.id.clone()}</span>
+                <code class="status-path-code">{path_label.clone()}</code>
+            </div>
+            <p class="status-provider-desc md-muted">{description}</p>
+            <div class="status-tool-badges" aria-label="提供工具">
+                {tools.into_iter().map(|t| view! {
+                    <code class="status-tool-tag">{t}</code>
+                }).collect_view()}
+            </div>
+            <div class="status-meta-list">
+                <div class="status-meta-row">
+                    <span class="status-meta-label">"上游鉴权"</span>
+                    <code>{auth_label}</code>
+                </div>
+                <div class="status-meta-row">
+                    <span class="status-meta-label">"stdio 环境变量"</span>
+                    <span class="status-env-val">
+                        {if key_env.is_empty() {
+                            view! { <span class="md-muted">"—"</span> }.into_any()
+                        } else {
+                            view! { <code>{key_env}</code> }.into_any()
+                        }}
+                        {if optional_key {
+                            view! { <span class="md-hint">"（可选，无需 Key 也可用）"</span> }.into_any()
+                        } else {
+                            ().into_any()
+                        }}
+                    </span>
+                </div>
+            </div>
             <div class="status-endpoint-row">
-                <code title=path_label.clone()>{endpoint.clone()}</code>
+                <code title=endpoint.clone()>{endpoint.clone()}</code>
                 {if enabled {
                     view! { <CopyButton text=endpoint /> }.into_any()
                 } else {
-                    view! {}.into_any()
+                    ().into_any()
                 }}
             </div>
-            <p class="md-hint">
-                {if provider == "brave" {
-                    "提供工具：web_search（Brave Search，使用 X-Subscription-Token 鉴权）"
-                } else if provider == "deepseek" {
-                    "提供工具：web_search、image_search、web_fetch"
-                } else {
-                    "MCP Streamable HTTP 端点"
-                }}
-            </p>
-        </div>
+        </article>
     }
 }
 
@@ -136,8 +183,9 @@ pub fn Status() -> impl IntoView {
     // `auto_refresh`. `on_cleanup` removes the timer and drops the closure when
     // navigating away from `/status` (closure itself stays in thread-local
     // storage so `on_cleanup`'s Send+Sync bound is satisfied).
+    type IntervalEntries = Vec<(i32, Closure<dyn FnMut()>)>;
     thread_local! {
-        static INTERVAL_CLOSURES: RefCell<Vec<(i32, Closure<dyn FnMut()>)>> =
+        static INTERVAL_CLOSURES: RefCell<IntervalEntries> =
             const { RefCell::new(Vec::new()) };
     }
 
@@ -264,7 +312,7 @@ pub fn Status() -> impl IntoView {
                             </div>
                             <div class="md-row status-links-row">
                                 {if i.repo_url.is_empty() {
-                                    view! {}.into_any()
+                                    ().into_any()
                                 } else {
                                     view! {
                                         <a href=i.repo_url.clone() target="_blank" rel="noopener noreferrer" class="md-btn md-btn-outlined">
@@ -300,13 +348,37 @@ pub fn Status() -> impl IntoView {
                 })}
             </div>
             <div class="status-provider-grid">
-                {move || {
-                    let origin = current_origin();
-                    let enabled = info.get().map(|i| i.providers).unwrap_or_default();
-                    let has = |name: &str| enabled.iter().any(|p| p == name);
-                    view! {
-                        <ProviderCard provider="deepseek" enabled=has("deepseek") origin=origin.clone() />
-                        <ProviderCard provider="brave" enabled=has("brave") origin=origin />
+                {move || match info.get() {
+                    Some(i) => {
+                        let origin = current_origin();
+                        let enabled_ids = i.providers.clone();
+                        let details = i.effective_provider_details();
+                        if details.is_empty() {
+                            return view! {
+                                <p class="md-muted">"当前实例未报告任何已编译 provider。"</p>
+                            }.into_any();
+                        }
+                        details.into_iter().map(|meta| {
+                            let enabled = enabled_ids.is_empty() || enabled_ids.contains(&meta.id);
+                            view! {
+                                <ProviderCard meta=meta enabled=enabled origin=origin.clone() />
+                            }
+                        }).collect_view().into_any()
+                    }
+                    None => {
+                        if loading.get() {
+                            view! {
+                                <div class="status-provider-placeholder md-muted" role="status">
+                                    "正在读取 /api/info 并加载已编译 Provider 列表…"
+                                </div>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <div class="status-provider-placeholder md-muted">
+                                    "Provider 列表暂不可用（请查看上方错误提示并点击「刷新状态」重试）。"
+                                </div>
+                            }.into_any()
+                        }
                     }
                 }}
             </div>

@@ -2,7 +2,7 @@
 //!
 //! Verified against this repository's `rmcp` 3.17.1 server (stateless mode,
 //! `legacy_session_mode = false`, `json_response = true`):
-//! - `POST /deepseek` or `POST /brave` with `Accept: application/json, text/event-stream`
+//! - `POST /<provider>` (e.g. `/deepseek`, `/brave`, `/tavily`) with `Accept: application/json, text/event-stream`
 //!   returns `Content-Type: application/json` (SSE is still supported here for
 //!   servers or proxies that stream responses).
 //! - `initialize` negotiates `protocolVersion: "2025-06-18"` and normally emits
@@ -117,7 +117,7 @@ impl fmt::Debug for McpSession {
 
 impl McpSession {
     /// Create a fresh session targeting `<base_url>/<provider>` (provider may be
-    /// `"deepseek"` or `"brave"`, with or without a leading slash).
+    /// any provider id or path such as `"tavily"` or `"/searxng"`).
     pub fn new(base_url: impl Into<String>, provider: &str, api_key: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into(),
@@ -136,8 +136,8 @@ impl McpSession {
         self.initialized
     }
 
-    /// Full MCP endpoint URL (avoids duplicating `/deepseek` or `/brave` if the
-    /// user pasted the complete endpoint URL as base URL).
+    /// Full MCP endpoint URL (avoids duplicating `/<provider>` if the user
+    /// pasted the complete endpoint URL as base URL).
     pub fn endpoint_url(&self) -> String {
         let base = self.base_url.trim().trim_end_matches('/');
         let suffix = self.provider_path.as_str();
@@ -442,11 +442,9 @@ fn parse_response_body(body: &str, content_type: &str, expected_id: Option<u64>)
         || trimmed.starts_with("event:")
         || trimmed.starts_with("data:");
 
-    if looks_sse {
-        if let Some(found) = parse_sse_message(trimmed, expected_id) {
-            return Some(found);
-        }
-        // Fall through in case a proxy labelled JSON as SSE.
+    // Fall through in case a proxy labelled JSON as SSE.
+    if looks_sse && let Some(found) = parse_sse_message(trimmed, expected_id) {
+        return Some(found);
     }
 
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
@@ -535,12 +533,33 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-/// Built-in fallback tool catalogue verified against `src/tools.rs` and
-/// `src/tools_brave.rs`. Used before `tools/list` completes or when it fails.
-pub fn fallback_tools(provider: &str) -> Vec<ToolInfo> {
+/// Metadata-aware fallback tool catalogue used before `tools/list` completes,
+/// or when `tools/list` fails / returns an empty list. Tool names come from
+/// `ProviderMeta.tools` (`tool_names`); descriptions and input schemas for
+/// non-deepseek/brave providers are deliberately generic so a Tavily or Serper
+/// endpoint never displays DeepSeek-only parameter docs.
+pub fn fallback_tools(provider: &str, tool_names: &[String]) -> Vec<ToolInfo> {
+    let names: Vec<String> = if tool_names.is_empty() {
+        match provider {
+            "deepseek" => ["web_search", "image_search", "web_fetch"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            _ => vec!["web_search".to_string()],
+        }
+    } else {
+        tool_names.to_vec()
+    };
+    names
+        .into_iter()
+        .map(|name| fallback_tool(provider, &name))
+        .collect()
+}
+
+fn fallback_tool(provider: &str, name: &str) -> ToolInfo {
     let opt_str = || json!({"type": ["string", "null"]});
-    match provider {
-        "brave" => vec![ToolInfo {
+    match (provider, name) {
+        ("brave", "web_search") => ToolInfo {
             name: "web_search".into(),
             description: "Search the web with Brave Search. Returns title, url, snippet, summary, site_name, site_icon and date. Brave has no public web-fetch endpoint.".into(),
             input_schema: json!({
@@ -557,56 +576,85 @@ pub fn fallback_tools(provider: &str) -> Vec<ToolInfo> {
                     "use_cache": {"type": ["boolean", "null"], "description": "Use server-side result cache."},
                 }
             }),
-        }],
-        _ => vec![
-            ToolInfo {
-                name: "web_search".into(),
-                description: "Search the web with DeepSeek. Returns structured results with title, url, snippet, summary, rerank_score and authority.".into(),
-                input_schema: json!({
-                    "type": "object",
-                    "required": ["query"],
-                    "properties": {
-                        "query": {"type": "string"},
-                        "count": {"type": ["integer", "null"]},
-                        "ori_question": opt_str(),
-                        "localization": opt_str(),
-                        "need_content": {"type": "boolean", "default": false},
-                        "use_cache": {"type": ["boolean", "null"]},
-                    }
-                }),
-            },
-            ToolInfo {
-                name: "image_search".into(),
-                description: "Search images with DeepSeek: text_to_image (by query) or image_to_image (by image_url or image_base64).".into(),
-                input_schema: json!({
-                    "type": "object",
-                    "required": ["mode"],
-                    "properties": {
-                        "mode": {"type": "string", "enum": ["text_to_image", "image_to_image"]},
-                        "query": opt_str(),
-                        "image_url": opt_str(),
-                        "image_base64": opt_str(),
-                        "count": {"type": ["integer", "null"]},
-                        "ori_question": opt_str(),
-                        "localization": opt_str(),
-                        "need_content": {"type": "boolean", "default": false},
-                        "use_cache": {"type": ["boolean", "null"]},
-                    }
-                }),
-            },
-            ToolInfo {
-                name: "web_fetch".into(),
-                description: "Fetch a web page with DeepSeek and return its title and body as Markdown.".into(),
-                input_schema: json!({
-                    "type": "object",
-                    "required": ["url"],
-                    "properties": {
-                        "url": {"type": "string"},
-                        "use_cache": {"type": ["boolean", "null"]},
-                    }
-                }),
-            },
-        ],
+        },
+        ("deepseek", "web_search") => ToolInfo {
+            name: "web_search".into(),
+            description: "Search the web with DeepSeek. Returns structured results with title, url, snippet, summary, rerank_score and authority.".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                    "query": {"type": "string"},
+                    "count": {"type": ["integer", "null"]},
+                    "ori_question": opt_str(),
+                    "localization": opt_str(),
+                    "need_content": {"type": "boolean", "default": false},
+                    "use_cache": {"type": ["boolean", "null"]},
+                }
+            }),
+        },
+        ("deepseek", "image_search") => ToolInfo {
+            name: "image_search".into(),
+            description: "Search images with DeepSeek: text_to_image (by query) or image_to_image (by image_url or image_base64).".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["mode"],
+                "properties": {
+                    "mode": {"type": "string", "enum": ["text_to_image", "image_to_image"]},
+                    "query": opt_str(),
+                    "image_url": opt_str(),
+                    "image_base64": opt_str(),
+                    "count": {"type": ["integer", "null"]},
+                    "ori_question": opt_str(),
+                    "localization": opt_str(),
+                    "need_content": {"type": "boolean", "default": false},
+                    "use_cache": {"type": ["boolean", "null"]},
+                }
+            }),
+        },
+        (_, "web_search") => ToolInfo {
+            name: "web_search".into(),
+            description: "网页搜索工具（返回统一 SearchResult 列表；具体参数与可选过滤项以连接后 tools/list 的 inputSchema 为准）。".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                    "query": {"type": "string", "description": "搜索关键词"},
+                    "count": {"type": ["integer", "null"], "description": "期望返回的结果条数（可选，上限因供应商而异）"},
+                    "use_cache": {"type": ["boolean", "null"], "description": "单次请求缓存开关"},
+                }
+            }),
+        },
+        (_, "image_search") => ToolInfo {
+            name: "image_search".into(),
+            description: "图片搜索工具（图片能力因供应商而异，例如 Serper 仅支持文生图；连接后请以 tools/list 的 inputSchema 为准）。".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                    "query": {"type": "string", "description": "图像描述关键词"},
+                    "count": {"type": ["integer", "null"], "description": "期望返回的图片条数"},
+                    "use_cache": {"type": ["boolean", "null"], "description": "单次请求缓存开关"},
+                }
+            }),
+        },
+        (_, "web_fetch") => ToolInfo {
+            name: "web_fetch".into(),
+            description: "抓取网页正文并返回标题与 Markdown 内容（具体参数以连接后 tools/list 的 inputSchema 为准）。".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["url"],
+                "properties": {
+                    "url": {"type": "string", "description": "HTTP/HTTPS 网页地址"},
+                    "use_cache": {"type": ["boolean", "null"], "description": "单次请求缓存开关"},
+                }
+            }),
+        },
+        _ => ToolInfo {
+            name: name.to_string(),
+            description: "MCP 工具（参数结构请在连接后通过 tools/list 获取）。".into(),
+            input_schema: json!({"type": "object", "properties": {}}),
+        },
     }
 }
 

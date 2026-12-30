@@ -92,6 +92,25 @@
 .home-provider-badge .home-dot {
   background: currentColor;
 }
+.home-status-providers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.15rem 1.1rem 0.9rem;
+}
+.home-provider-chip {
+  font-size: 0.78rem;
+  padding: 0.15rem 0.6rem;
+  text-decoration: none !important;
+  cursor: pointer;
+  font-family: var(--md-font-mono);
+}
+.home-provider-chip:hover {
+  border-color: var(--md-primary);
+  background: var(--md-surface-container);
+}
 .home-status-ver {
   font-family: var(--md-font-mono);
   font-weight: 600;
@@ -163,7 +182,7 @@
 .home-arch-svg {
   display: block;
   width: 100%;
-  min-width: 800px;
+  min-width: 720px;
   height: auto;
 }
 .home-arch-caption {
@@ -232,6 +251,12 @@
 }
 .home-chip-group {
   gap: 0.5rem;
+}
+.home-config-chips {
+  margin-bottom: 1.1rem;
+}
+.home-config-chips .md-chip {
+  white-space: nowrap;
 }
 .home-config-note {
   margin: 0.25rem 0 0.75rem;

@@ -40,6 +40,20 @@
   gap: 0.5rem;
 }
 
+.docs-provider-chips .md-chip {
+  max-width: 100%;
+}
+
+.docs-auth-banner {
+  margin-bottom: 1rem;
+}
+
+.docs-auth-note {
+  margin-top: 0.25rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
 .docs-cat-chips {
   margin-bottom: 0.75rem;
 }
@@ -65,6 +79,14 @@
 
 .docs-tool-title-row h2 code {
   font-size: 1.15rem;
+}
+
+.docs-tool-title-row .md-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--md-radius-sm);
+  text-align: left;
 }
 
 .docs-stack {
