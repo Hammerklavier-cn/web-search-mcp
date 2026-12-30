@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Marginalia,
     Ollama,
 }
 
@@ -282,6 +283,23 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Marginalia API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "MARGINALIA_API_KEY", hide_env_values = true)]
+    pub marginalia_api_key: Option<String>,
+
+    /// Marginalia API base URL (override for tests/proxies).
+    #[arg(
+        long,
+        env = "MARGINALIA_BASE_URL",
+        default_value = "https://api2.marginalia-search.com"
+    )]
+    pub marginalia_base_url: String,
+
+    /// Local per-key Marginalia search QPS guard (default 1 to protect the
+    /// shared public QPM quota).
+    #[arg(long, env = "WSM_MARGINALIA_SEARCH_QPS", default_value_t = 1)]
+    pub marginalia_search_qps: u32,
+
     /// Ollama API key (stdio mode only; HTTP mode takes keys per request).
     #[arg(long, env = "OLLAMA_API_KEY", hide_env_values = true)]
     pub ollama_api_key: Option<String>,
@@ -420,6 +438,8 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub marginalia_base_url: String,
+    pub marginalia_search_qps: u32,
     pub ollama_base_url: String,
     pub ollama_search_qps: u32,
     pub ollama_fetch_qps: u32,
@@ -475,6 +495,8 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            marginalia_base_url: cli.marginalia_base_url.trim_end_matches('/').to_string(),
+            marginalia_search_qps: cli.marginalia_search_qps,
             ollama_base_url: cli.ollama_base_url.trim_end_matches('/').to_string(),
             ollama_search_qps: cli.ollama_search_qps,
             ollama_fetch_qps: cli.ollama_fetch_qps,
