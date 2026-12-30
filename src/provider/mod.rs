@@ -267,8 +267,8 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             path: "/tavily",
             tools: &["web_search", "web_fetch"],
             key_env: "TAVILY_API_KEY",
-            auth_label: "Bearer",
-            description: "面向 LLM 的网页搜索与网页正文提取（Search + Extract）。",
+            auth_label: "可选（Keyless 或 Bearer Key）",
+            description: "面向 LLM 的网页搜索与网页正文提取（Search + Extract），支持 Keyless 免密钥模式。",
         },
         #[cfg(feature = "kagi")]
         ProviderMeta {
@@ -287,8 +287,8 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             path: "/firecrawl",
             tools: &["web_search", "web_fetch"],
             key_env: "FIRECRAWL_API_KEY",
-            auth_label: "Bearer",
-            description: "Firecrawl 网页搜索与网页转 Markdown 抓取。",
+            auth_label: "可选（Keyless 或 Bearer Key）",
+            description: "Firecrawl 网页搜索与网页转 Markdown 抓取，支持 Keyless 免密钥模式。",
         },
         #[cfg(feature = "exa")]
         ProviderMeta {

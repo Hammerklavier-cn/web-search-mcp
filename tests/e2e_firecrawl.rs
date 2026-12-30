@@ -127,7 +127,7 @@ async fn firecrawl_endpoint_lists_tools_and_happy_path_works() {
 }
 
 #[tokio::test]
-async fn firecrawl_missing_key_and_invalid_params_are_protocol_errors() {
+async fn firecrawl_invalid_params_are_protocol_errors_with_zero_upstream_calls() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(SEARCH_PATH))
@@ -145,49 +145,48 @@ async fn firecrawl_missing_key_and_invalid_params_are_protocol_errors() {
     let ctx = firecrawl_ctx(&upstream.uri());
     let (addr, server) = common::spawn_http_server(ctx).await;
 
-    let no_key = common::mcp_client(&format!("http://{addr}/firecrawl"), None).await;
-    assert!(
-        no_key
-            .call_tool(call("web_search", json!({"query": "x"})))
-            .await
-            .is_err()
-    );
-    assert!(
-        no_key
-            .call_tool(call("web_fetch", json!({"url": "https://example.com"})))
-            .await
-            .is_err()
-    );
-    no_key.cancel().await.unwrap();
-
-    let with_key = common::mcp_client(
-        &format!("http://{addr}/firecrawl"),
-        Some("firecrawl-user-key"),
-    )
-    .await;
-    // count 51 exceeds the local Firecrawl cap (50).
-    assert!(
-        with_key
-            .call_tool(call("web_search", json!({"query": "x", "count": 51})))
-            .await
-            .is_err()
-    );
-    assert!(
-        with_key
-            .call_tool(call(
-                "web_search",
-                json!({"query": "x", "freshness": "sometime"}),
-            ))
-            .await
-            .is_err()
-    );
-    assert!(
-        with_key
-            .call_tool(call("web_fetch", json!({"url": "ftp://example.com/x"})))
-            .await
-            .is_err()
-    );
-    with_key.cancel().await.unwrap();
+    // Invalid params are rejected locally for both keyless and keyed clients.
+    for (client, label) in [
+        (
+            common::mcp_client(&format!("http://{addr}/firecrawl"), None).await,
+            "keyless",
+        ),
+        (
+            common::mcp_client(
+                &format!("http://{addr}/firecrawl"),
+                Some("firecrawl-user-key"),
+            )
+            .await,
+            "keyed",
+        ),
+    ] {
+        // count 51 exceeds the local Firecrawl cap (50).
+        assert!(
+            client
+                .call_tool(call("web_search", json!({"query": "x", "count": 51})))
+                .await
+                .is_err(),
+            "{label} count bound must be a protocol error"
+        );
+        assert!(
+            client
+                .call_tool(call(
+                    "web_search",
+                    json!({"query": "x", "freshness": "sometime"}),
+                ))
+                .await
+                .is_err(),
+            "{label} freshness must be a protocol error"
+        );
+        assert!(
+            client
+                .call_tool(call("web_fetch", json!({"url": "ftp://example.com/x"})))
+                .await
+                .is_err(),
+            "{label} url must be a protocol error"
+        );
+        client.cancel().await.unwrap();
+    }
 
     upstream.verify().await;
     server.abort();

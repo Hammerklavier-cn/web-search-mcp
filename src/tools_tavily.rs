@@ -2,13 +2,24 @@
 //!
 //! Tools: `web_search` (`POST {base}/search`) and `web_fetch` (`POST {base}/extract`).
 //!
-//! Handler pipeline: resolve key (`Authorization: Bearer` for HTTP, static env
-//! key for stdio) -> build request/options and validate locally -> acquire the
-//! per-key rate-limiter token (before cache) -> cache lookup/instrument using
-//! provider name `"tavily"` -> provider adapter call -> cache insert ONLY on
-//! non-empty success -> structured result. Errors map through
-//! `tools_common::into_tool_result` (invalid params / missing key are protocol
-//! errors; upstream failures are tool-level errors). Never log keys or bodies.
+//! # Keyless access
+//!
+//! An API key is optional. Key resolution uses `Authorization: Bearer` (HTTP)
+//! or the static env key `TAVILY_API_KEY` (stdio); when neither is present,
+//! [`Error::MissingCredentials`] is mapped to Tavily's keyless sentinel
+//! [`crate::provider::tavily::KEYLESS_KEY`] for local rate-limiter/cache
+//! bucketing only. The adapter then omits `Authorization` and sends
+//! `X-Tavily-Access-Mode: keyless` upstream. Anonymous requests share one
+//! local rate-limit and cache bucket; keyed requests are isolated per key and
+//! consume the key's account quota.
+//!
+//! Handler pipeline: resolve key (with keyless fallback above) -> build
+//! request/options and validate locally -> acquire the per-key rate-limiter
+//! token (before cache) -> cache lookup/instrument using provider name
+//! `"tavily"` -> provider adapter call -> cache insert ONLY on non-empty
+//! success -> structured result. Errors map through
+//! `tools_common::into_tool_result` (invalid params are protocol errors;
+//! upstream failures are tool-level errors). Never log keys or bodies.
 
 use std::sync::Arc;
 
@@ -23,7 +34,10 @@ use serde::Deserialize;
 use crate::cache::{CachedResponse, params_fingerprint, should_use_cache};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
-use crate::provider::tavily::{TavilySearchOptions, validate_options, validate_request};
+use crate::error::Error;
+use crate::provider::tavily::{
+    KEYLESS_KEY, TavilySearchOptions, validate_options, validate_request,
+};
 use crate::provider::{FetchProvider, FetchRequest, SearchRequest};
 use crate::tools_common::{into_tool_result, resolve_key, to_structured};
 
@@ -94,7 +108,9 @@ impl TavilyTools {
     /// `url`, `snippet` (short query-relevant excerpt), `summary` (excerpt for
     /// reading; falls back to raw content when the excerpt is empty),
     /// `site_name`, `site_icon` and `date`. Set `need_content` to also receive
-    /// the full cleaned page content (Markdown) in `content`.
+    /// the full cleaned page content (Markdown) in `content`. API key is
+    /// optional: without one the request uses Tavily's rate-limited keyless
+    /// mode (omits `Authorization` and sends `X-Tavily-Access-Mode: keyless`).
     #[tool(name = "web_search")]
     async fn web_search(
         &self,
@@ -103,6 +119,7 @@ impl TavilyTools {
     ) -> Result<CallToolResult, ErrorData> {
         let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
+            Err(Error::MissingCredentials) => ApiKey::new(KEYLESS_KEY),
             Err(e) => return into_tool_result(e),
         };
         let req = SearchRequest {
@@ -153,7 +170,8 @@ impl TavilyTools {
     }
 
     /// Fetch (extract) a web page with Tavily and return its title and cleaned
-    /// body content as Markdown.
+    /// body content as Markdown. API key is optional: without one the request
+    /// uses Tavily's rate-limited keyless mode.
     #[tool(name = "web_fetch")]
     async fn web_fetch(
         &self,
@@ -162,6 +180,7 @@ impl TavilyTools {
     ) -> Result<CallToolResult, ErrorData> {
         let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
+            Err(Error::MissingCredentials) => ApiKey::new(KEYLESS_KEY),
             Err(e) => return into_tool_result(e),
         };
         let req = FetchRequest {
@@ -202,8 +221,12 @@ impl ServerHandler for TavilyTools {
         info.server_info.name = "web-search-mcp (tavily)".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(
-            "Web search and page extraction via Tavily. API key is taken per request \
-             from the Authorization: Bearer header (HTTP) or TAVILY_API_KEY (stdio)."
+            "Web search and page extraction via Tavily. API key is optional: keyed \
+             requests take it per request from the Authorization: Bearer header (HTTP) \
+             or TAVILY_API_KEY (stdio) and use that account's quota; requests without a \
+             key use Tavily's official keyless mode (rate-limited per server egress IP). \
+             Anonymous requests share one local rate-limit/cache bucket, while keyed \
+             requests are isolated per key."
                 .into(),
         );
         info

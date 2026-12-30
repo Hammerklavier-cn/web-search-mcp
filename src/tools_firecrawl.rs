@@ -3,9 +3,20 @@
 //!
 //! Tools: `web_search` (`POST /v2/search`) and `web_fetch` (`POST /v2/scrape`).
 //!
+//! # Keyless access
+//!
+//! An API key is optional. When HTTP clients omit `Authorization` (and stdio
+//! has no `FIRECRAWL_API_KEY`), [`Error::MissingCredentials`] is mapped to
+//! Firecrawl's keyless sentinel [`crate::provider::firecrawl::KEYLESS_KEY`]
+//! for local rate-limiter/cache bucketing only. The adapter then omits
+//! `Authorization` completely upstream. Anonymous requests share one local
+//! rate-limit and cache bucket; keyed requests are isolated per key and use
+//! that key's account quota.
+//!
 //! Handler pipeline (per request):
-//! 1. Resolve the key: HTTP clients send `Authorization: Bearer <key>` (forwarded
-//!    unchanged as Firecrawl's Bearer auth); stdio uses `FIRECRAWL_API_KEY`.
+//! 1. Resolve the key: HTTP `Authorization: Bearer <key>` (forwarded unchanged
+//!    as Firecrawl's Bearer auth), stdio `FIRECRAWL_API_KEY`, or the keyless
+//!    sentinel fallback above.
 //! 2. Build the unified provider request and validate it locally BEFORE rate
 //!    limiting / cache / HTTP (`provider::firecrawl::validate_request` for
 //!    search, `FetchRequest::validate` for fetch).
@@ -13,8 +24,8 @@
 //! 4. Cache (provider name `"firecrawl"`, params fingerprint of the unified
 //!    request) when enabled; only non-empty results are cached.
 //! 5. Call the Firecrawl adapter, map success to structured MCP content and
-//!    errors through `tools_common::into_tool_result` (invalid params / missing
-//!    key are protocol errors; upstream errors are tool-level errors).
+//!    errors through `tools_common::into_tool_result` (invalid params are
+//!    protocol errors; upstream errors are tool-level errors).
 
 use std::sync::Arc;
 
@@ -29,6 +40,8 @@ use serde::Deserialize;
 use crate::cache::{CachedResponse, params_fingerprint, should_use_cache};
 use crate::context::AppContext;
 use crate::credentials::ApiKey;
+use crate::error::Error;
+use crate::provider::firecrawl::KEYLESS_KEY;
 use crate::provider::{FetchProvider, FetchRequest, SearchProvider, SearchRequest};
 use crate::tools_common::{into_tool_result, resolve_key, to_structured};
 
@@ -98,7 +111,9 @@ impl FirecrawlTools {
     /// `url`, `snippet` (short description/highlight), `summary` (Firecrawl's
     /// query-relevant highlight/description or scraped text), optional full
     /// page Markdown in `content` when `need_content` is true, plus best-effort
-    /// `site_name`, `site_icon` and `date`.
+    /// `site_name`, `site_icon` and `date`. API key is optional: without one
+    /// the request uses Firecrawl's rate-limited keyless mode (omits
+    /// `Authorization` upstream).
     #[tool(name = "web_search")]
     async fn web_search(
         &self,
@@ -107,6 +122,7 @@ impl FirecrawlTools {
     ) -> Result<CallToolResult, ErrorData> {
         let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
+            Err(Error::MissingCredentials) => ApiKey::new(KEYLESS_KEY),
             Err(e) => return into_tool_result(e),
         };
         let req = SearchRequest {
@@ -150,7 +166,8 @@ impl FirecrawlTools {
     }
 
     /// Scrape a web page with Firecrawl and return its title and body converted
-    /// to Markdown.
+    /// to Markdown. API key is optional: without one the request uses
+    /// Firecrawl's rate-limited keyless mode.
     #[tool(name = "web_fetch")]
     async fn web_fetch(
         &self,
@@ -159,6 +176,7 @@ impl FirecrawlTools {
     ) -> Result<CallToolResult, ErrorData> {
         let key = match resolve_key(&self.static_key, &ctx) {
             Ok(k) => k,
+            Err(Error::MissingCredentials) => ApiKey::new(KEYLESS_KEY),
             Err(e) => return into_tool_result(e),
         };
         let req = FetchRequest {
@@ -200,9 +218,12 @@ impl ServerHandler for FirecrawlTools {
         info.server_info.name = "web-search-mcp (firecrawl)".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(
-            "Web search & fetch via Firecrawl (v2 Search + Scrape). API key is taken \
-             per request from the Authorization: Bearer header (HTTP) or \
-             FIRECRAWL_API_KEY (stdio)."
+            "Web search & fetch via Firecrawl (v2 Search + Scrape). API key is optional: \
+             keyed requests take it per request from the Authorization: Bearer header \
+             (HTTP) or FIRECRAWL_API_KEY (stdio) and use that account's quota; requests \
+             without a key use Firecrawl's official keyless mode (daily per-IP quota, \
+             no Authorization header sent upstream). Anonymous requests share one local \
+             rate-limit/cache bucket, while keyed requests are isolated per key."
                 .into(),
         );
         info
