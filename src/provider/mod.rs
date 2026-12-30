@@ -17,6 +17,7 @@ pub mod kagi;
 pub mod linkup;
 pub mod searxng;
 pub mod serper;
+pub mod staan;
 pub mod tavily;
 pub mod youcom;
 pub mod zhipu;
@@ -369,6 +370,16 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             key_env: "SEARXNG_API_KEY",
             auth_label: "可选（无需 Key）",
             description: "自托管 SearXNG 元搜索，无需 API Key 也可调用。",
+        },
+        #[cfg(feature = "staan")]
+        ProviderMeta {
+            id: "staan",
+            display_name: "Staan",
+            path: "/staan",
+            tools: &["web_search"],
+            key_env: "STAAN_API_KEY",
+            auth_label: "Bearer",
+            description: "Staan 欧洲搜索索引（Qwant/Ecosia），支持英/法/德市场，每月有免费额度。",
         },
     ]
 }

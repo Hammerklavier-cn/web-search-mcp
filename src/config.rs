@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Staan,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -281,6 +282,18 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Staan API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "STAAN_API_KEY", hide_env_values = true)]
+    pub staan_api_key: Option<String>,
+
+    /// Staan API base URL (override for tests/proxies).
+    #[arg(long, env = "STAAN_BASE_URL", default_value = "https://api.staan.ai")]
+    pub staan_base_url: String,
+
+    /// Local per-key Staan search QPS guard.
+    #[arg(long, env = "WSM_STAAN_SEARCH_QPS", default_value_t = 20)]
+    pub staan_search_qps: u32,
+
     /// Jina Search base URL (s.jina.ai); JINA_BASE_URL covers r.jina.ai fetch.
     #[arg(
         long,
@@ -403,6 +416,8 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub staan_base_url: String,
+    pub staan_search_qps: u32,
     pub jina_search_base_url: String,
     pub upstream: UpstreamConfig,
     pub cache: CacheConfig,
@@ -455,6 +470,8 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            staan_base_url: cli.staan_base_url.trim_end_matches('/').to_string(),
+            staan_search_qps: cli.staan_search_qps,
             jina_search_base_url: cli.jina_search_base_url.trim_end_matches('/').to_string(),
             upstream: UpstreamConfig {
                 request_timeout: Duration::from_secs(cli.request_timeout_secs),
