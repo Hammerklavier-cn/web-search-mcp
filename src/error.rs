@@ -115,7 +115,12 @@ impl Error {
                 message = ["message", "msg"]
                     .iter()
                     .find_map(|k| obj.get(*k).and_then(as_string))
-                    .or_else(|| obj.get("detail").and_then(as_string));
+                    .or_else(|| obj.get("detail").and_then(as_string))
+                    .or_else(|| {
+                        obj.get("detail")
+                            .and_then(|d| d.get("error"))
+                            .and_then(as_string)
+                    });
             }
             if code.is_none() {
                 code = obj.get("code").and_then(as_string);
@@ -215,6 +220,12 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+
+        let nested_detail = br#"{"detail":{"error":"Tavily quota exceeded"}}"#;
+        assert_eq!(
+            Error::from_upstream(429, None, nested_detail).to_string(),
+            "upstream HTTP 429: Tavily quota exceeded"
+        );
 
         let str_err = br#"{"error":"bad request"}"#;
         assert_eq!(

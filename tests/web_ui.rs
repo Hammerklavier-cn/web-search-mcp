@@ -220,15 +220,59 @@ async fn api_info_exposes_public_metadata_only() {
     assert!(ct.starts_with("application/json"), "content-type: {ct}");
 
     let body = resp.text().await.expect("read /api/info body");
-    let lower = body.to_lowercase();
-    for forbidden in ["api_key", "secret", "token"] {
+    // Public env-var NAMES (`TAVILY_API_KEY`) and upstream header labels
+    // (`X-Subscription-Token`) are intentionally included in `provider_details`;
+    // assert that no credential-bearing JSON KEYS exist and no secret values
+    // ("secret") appear, rather than blocklisting substring matches in labels.
+    let json: serde_json::Value = serde_json::from_str(&body).expect("valid JSON from /api/info");
+    fn assert_no_secret_keys(v: &serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                for (k, child) in map {
+                    let kl = k.to_lowercase();
+                    for forbidden in [
+                        "api_key",
+                        "apikey",
+                        "secret",
+                        "token",
+                        "password",
+                        "authorization",
+                    ] {
+                        assert!(
+                            !kl.contains(forbidden),
+                            "sensitive-looking key {k:?} in /api/info: {v}"
+                        );
+                    }
+                    assert_no_secret_keys(child);
+                }
+            }
+            serde_json::Value::Array(arr) => arr.iter().for_each(assert_no_secret_keys),
+            _ => {}
+        }
+    }
+    assert_no_secret_keys(&json);
+    assert!(
+        !body.to_lowercase().contains("secret"),
+        "/api/info body must not contain secret material: {body}"
+    );
+
+    let top = json.as_object().unwrap();
+    for key in top.keys() {
         assert!(
-            !lower.contains(forbidden),
-            "/api/info body must not contain {forbidden:?}: {body}"
+            matches!(
+                key.as_str(),
+                "name"
+                    | "version"
+                    | "providers"
+                    | "provider_details"
+                    | "cache_enabled"
+                    | "max_concurrency"
+                    | "web_enabled"
+                    | "repo_url"
+            ),
+            "unexpected /api/info field {key:?}"
         );
     }
-
-    let json: serde_json::Value = serde_json::from_str(&body).expect("valid JSON from /api/info");
     assert_eq!(json["name"], "web-search-mcp");
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(json["web_enabled"], true);
@@ -247,6 +291,30 @@ async fn api_info_exposes_public_metadata_only() {
             providers.iter().any(|p| p == "brave"),
             "providers must include brave: {providers:?}"
         );
+    }
+
+    if let Some(details) = json["provider_details"].as_array() {
+        assert_eq!(
+            details.len(),
+            providers.len(),
+            "provider_details must match providers count"
+        );
+        for item in details {
+            for (key, _) in item.as_object().unwrap() {
+                assert!(
+                    matches!(
+                        key.as_str(),
+                        "id" | "display_name"
+                            | "path"
+                            | "tools"
+                            | "key_env"
+                            | "auth_label"
+                            | "description"
+                    ),
+                    "unexpected provider_details key {key:?}"
+                );
+            }
+        }
     }
 
     assert!(
