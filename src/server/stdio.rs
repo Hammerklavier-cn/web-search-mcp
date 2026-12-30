@@ -254,5 +254,23 @@ pub async fn serve(
                 Err("binary built without the `searxng` feature".into())
             }
         }
+        ProviderKind::Ollama => {
+            #[cfg(feature = "ollama")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_ollama::OllamaTools;
+
+                let tools = OllamaTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "ollama"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `ollama` feature".into())
+            }
+        }
     }
 }

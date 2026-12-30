@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Ollama,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -281,6 +282,22 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Ollama API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "OLLAMA_API_KEY", hide_env_values = true)]
+    pub ollama_api_key: Option<String>,
+
+    /// Ollama Web Search API base URL (override for tests/proxies).
+    #[arg(long, env = "OLLAMA_BASE_URL", default_value = "https://ollama.com")]
+    pub ollama_base_url: String,
+
+    /// Local per-key Ollama Web Search search QPS guard.
+    #[arg(long, env = "WSM_OLLAMA_SEARCH_QPS", default_value_t = 2)]
+    pub ollama_search_qps: u32,
+
+    /// Local per-key Ollama Web Search fetch QPS guard.
+    #[arg(long, env = "WSM_OLLAMA_FETCH_QPS", default_value_t = 5)]
+    pub ollama_fetch_qps: u32,
+
     /// Jina Search base URL (s.jina.ai); JINA_BASE_URL covers r.jina.ai fetch.
     #[arg(
         long,
@@ -403,6 +420,9 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub ollama_base_url: String,
+    pub ollama_search_qps: u32,
+    pub ollama_fetch_qps: u32,
     pub jina_search_base_url: String,
     pub upstream: UpstreamConfig,
     pub cache: CacheConfig,
@@ -455,6 +475,9 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            ollama_base_url: cli.ollama_base_url.trim_end_matches('/').to_string(),
+            ollama_search_qps: cli.ollama_search_qps,
+            ollama_fetch_qps: cli.ollama_fetch_qps,
             jina_search_base_url: cli.jina_search_base_url.trim_end_matches('/').to_string(),
             upstream: UpstreamConfig {
                 request_timeout: Duration::from_secs(cli.request_timeout_secs),
