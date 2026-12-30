@@ -670,6 +670,20 @@ fn examples_for(
                 vec![("url", "https://www.rust-lang.org/")],
             ),
         ],
+        ("staan", "web_search") => vec![
+            (
+                "英文开源搜索",
+                vec![("query", "open source llms"), ("market", "en-us"), ("count", "5")],
+            ),
+            (
+                "法语科技新闻",
+                vec![("query", "intelligence artificielle"), ("market", "fr-fr")],
+            ),
+            (
+                "德语技术文档",
+                vec![("query", "rust programmiersprache"), ("market", "de-de")],
+            ),
+        ],
         (_, "web_search") => vec![
             (
                 "通用搜索示例",

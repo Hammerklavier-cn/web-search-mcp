@@ -388,11 +388,13 @@ fn provider_auth_note(meta: &ProviderMeta) -> String {
     } else {
         meta.auth_label.as_str()
     };
-    let key_env = if meta.key_env.is_empty() {
-        format!("{}_API_KEY", meta.id.to_ascii_uppercase())
-    } else {
-        meta.key_env.clone()
-    };
+    if meta.key_env.is_empty() {
+        return format!(
+            "上游鉴权：无需 Key。HTTP 模式直接请求 {} 端点即可，stdio 模式也不需要配置任何 API Key 环境变量。",
+            provider_path(meta)
+        );
+    }
+    let key_env = &meta.key_env;
     if key_optional(meta) {
         format!(
             "上游鉴权：{auth}。{} 默认无需 API Key：HTTP 模式可直接请求 {} 端点（也可按需带 Bearer 头），stdio 模式环境变量 {key_env} 可选。",
@@ -612,6 +614,10 @@ fn default_base_url(id: &str) -> Option<&'static str> {
         "linkup" => Some("https://api.linkup.so"),
         "jina" => Some("https://r.jina.ai"),
         "searxng" => Some("http://127.0.0.1:8888"),
+        "staan" => Some("https://api.staan.ai"),
+        "marginalia" => Some("https://api2.marginalia-search.com"),
+        "wikipedia" => Some("https://{lang}.wikipedia.org"),
+        "ollama" => Some("https://ollama.com"),
         _ => None,
     }
 }
@@ -627,39 +633,39 @@ fn build_cfg_rows(details: &[ProviderMeta]) -> Vec<CfgRow> {
         }
         let prefix = env_prefix(meta);
         let optional = key_optional(meta);
-        let key_env = if meta.key_env.is_empty() {
-            format!("{prefix}_API_KEY")
-        } else {
-            meta.key_env.clone()
-        };
-        let key_desc = if optional {
-            format!(
-                "{} 静态 Key（仅 stdio 模式，可选：上游鉴权为「{}」，无需 Key 也可调用）。",
-                meta.display_name, meta.auth_label
-            )
-        } else {
-            format!(
-                "{} 静态 Key（仅 stdio 模式；HTTP 模式忽略此配置，使用每请求的 Bearer Key）。",
-                meta.display_name
-            )
-        };
-        rows.push(CfgRow {
-            category: "密钥与上游".into(),
-            flag: format!("--{}-api-key <key>", meta.id),
-            env: key_env,
-            default: if optional {
-                "未设置（可选）".into()
+        if !meta.key_env.is_empty() {
+            let key_env = meta.key_env.clone();
+            let key_desc = if optional {
+                format!(
+                    "{} 静态 Key（仅 stdio 模式，可选：上游鉴权为「{}」，不设置 Key 也可调用）。",
+                    meta.display_name, meta.auth_label
+                )
             } else {
-                "未设置".into()
-            },
-            scope: "stdio".into(),
-            desc: key_desc,
-        });
+                format!(
+                    "{} 静态 Key（仅 stdio 模式；HTTP 模式忽略此配置，使用每请求的 Bearer Key）。",
+                    meta.display_name
+                )
+            };
+            rows.push(CfgRow {
+                category: "密钥与上游".into(),
+                flag: format!("--{}-api-key <key>", meta.id),
+                env: key_env,
+                default: if optional {
+                    "未设置（可选）".into()
+                } else {
+                    "未设置".into()
+                },
+                scope: "stdio".into(),
+                desc: key_desc,
+            });
+        }
 
         let base_desc = if meta.id == "jina" {
             "Jina Reader 网页抓取上游 Base URL（r.jina.ai）；搜索接口地址见下方 JINA_SEARCH_BASE_URL。".to_string()
         } else if meta.id == "searxng" {
             "SearXNG 自托管实例地址（请改成你自己的 SearXNG 服务地址）。".to_string()
+        } else if meta.id == "wikipedia" {
+            "维基百科站点基地址，支持 {lang} 语言占位符（如 https://{lang}.wikipedia.org）；设为固定 URL 时忽略 lang 域名替换。".to_string()
         } else {
             format!("{} 上游 Base URL（自动去掉末尾 /）。", meta.display_name)
         };
@@ -685,28 +691,55 @@ fn build_cfg_rows(details: &[ProviderMeta]) -> Vec<CfgRow> {
             });
         }
 
+        if meta.id == "wikipedia" {
+            rows.push(CfgRow {
+                category: "密钥与上游".into(),
+                flag: "--wikipedia-lang <lang>".into(),
+                env: "WIKIPEDIA_LANG".into(),
+                default: "en".into(),
+                scope: "both".into(),
+                desc: "Wikipedia 默认语言代码（2–12 位小写字母/连字符，如 en、zh、simple）；工具入参 lang 可单次覆盖。".into(),
+            });
+            rows.push(CfgRow {
+                category: "密钥与上游".into(),
+                flag: "--wikipedia-user-agent <ua>".into(),
+                env: "WIKIPEDIA_USER_AGENT".into(),
+                default: "web-search-mcp/<version> (…GitHub URL)".into(),
+                scope: "both".into(),
+                desc: "发送给 MediaWiki REST API 的 User-Agent（遵循 Wikimedia UA 政策，默认含项目仓库链接）。".into(),
+            });
+        }
+
+        let search_qps_default = match meta.id.as_str() {
+            "marginalia" => "1",
+            "wikipedia" | "ollama" => "2",
+            _ => "20",
+        };
         rows.push(CfgRow {
             category: "限流与重试".into(),
             flag: format!("--{}-search-qps <qps>", meta.id),
             env: format!("WSM_{prefix}_SEARCH_QPS"),
-            default: "20".into(),
+            default: search_qps_default.into(),
             scope: "both".into(),
             desc: format!(
-                "{} 搜索请求的本地按 Key QPS 令牌桶上限（保守默认 20，可按上游套餐上调）。",
+                "{} 搜索请求的本地 QPS 令牌桶上限（默认 {search_qps_default}；匿名请求共享匿名桶，可按上游配额调整）。",
                 meta.display_name
             ),
         });
-        rows.push(CfgRow {
-            category: "限流与重试".into(),
-            flag: format!("--{}-fetch-qps <qps>", meta.id),
-            env: format!("WSM_{prefix}_FETCH_QPS"),
-            default: "25".into(),
-            scope: "both".into(),
-            desc: format!(
-                "{} 网页抓取（web_fetch）的本地按 Key QPS 上限（默认 25；未提供抓取工具的供应商不会触发）。",
-                meta.display_name
-            ),
-        });
+        if !matches!(meta.id.as_str(), "staan" | "marginalia" | "wikipedia") {
+            let fetch_qps_default = if meta.id == "ollama" { "5" } else { "25" };
+            rows.push(CfgRow {
+                category: "限流与重试".into(),
+                flag: format!("--{}-fetch-qps <qps>", meta.id),
+                env: format!("WSM_{prefix}_FETCH_QPS"),
+                default: fetch_qps_default.into(),
+                scope: "both".into(),
+                desc: format!(
+                    "{} 网页抓取（web_fetch）的本地按 Key QPS 上限（默认 {fetch_qps_default}；未提供抓取工具的供应商不会触发）。",
+                    meta.display_name
+                ),
+            });
+        }
     }
     rows
 }

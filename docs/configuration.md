@@ -10,7 +10,7 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 |---|---|---|---|---|
 | `--transport <http\|stdio>` | `WSM_TRANSPORT` | `http` | both | Transport to serve. |
 | `--listen <addr>` | `WSM_LISTEN` | `127.0.0.1:8080` | HTTP | Listen socket address. |
-| `--provider <name>` | `WSM_PROVIDER` | `deepseek` | stdio | Provider served in stdio mode: `deepseek`, `brave`, `tavily`, `kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`, `searxng` (HTTP routes by path `/<name>` instead). |
+| `--provider <name>` | `WSM_PROVIDER` | `deepseek` | stdio | Provider served in stdio mode: `deepseek`, `brave`, `tavily`, `kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`, `searxng`, `staan`, `marginalia`, `wikipedia`, `ollama` (HTTP routes by path `/<name>` instead). |
 | `--deepseek-api-key <key>` | `DEEPSEEK_API_KEY` | unset | stdio | DeepSeek API key for stdio mode (HTTP uses per-request `Authorization` header). Env value is hidden in `--help` output. |
 | `--deepseek-base-url <url>` | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | both | DeepSeek API base URL (trailing `/` stripped). Override for tests/proxies. |
 | `--brave-api-key <key>` | `BRAVE_API_KEY` | unset | stdio | Brave API key for stdio mode. Env value is hidden in `--help` output. |
@@ -33,23 +33,31 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 
 ### 各供应商专属配置（HTTP 模式 Key 均按请求传入，stdio 使用 Key 列）
 
-通用 QPS 说明：`WSM_<NAME>_SEARCH_QPS` 默认 `20`、`WSM_<NAME>_FETCH_QPS` 默认 `25`（不暴露 `web_fetch` 的供应商预留 fetch 桶但不会被使用）。另有 `JINA_SEARCH_BASE_URL`（默认 `https://s.jina.ai`，Jina 搜索专用；`JINA_BASE_URL` 默认 `https://r.jina.ai` 用于抓取）。
+通用 QPS 说明：旧有供应商的 `WSM_<NAME>_SEARCH_QPS` 默认 `20`、`WSM_<NAME>_FETCH_QPS` 默认 `25`（部分不暴露 `web_fetch` 的旧供应商预留 fetch 桶但不会触发）。新增供应商中 `staan`、`marginalia`、`wikipedia` 仅提供 `web_search`（只暴露 `--<name>-search-qps`，没有 `--<name>-fetch-qps` 参数），且默认值分别为 `20`、`1`、`2`；`ollama` 的 search/fetch QPS 默认分别为 `2`、`5`。另有 `JINA_SEARCH_BASE_URL`（默认 `https://s.jina.ai`，Jina 搜索专用；`JINA_BASE_URL` 默认 `https://r.jina.ai` 用于抓取）。
 
 | `--provider` 值 / 路由后缀 | Key 环境变量 / CLI | Base URL 环境变量与默认值 | QPS 环境变量（默认值） |
 |---|---|---|---|
 | `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_BASE_URL`（`https://api.deepseek.com`） | `WSM_SEARCH_QPS`（100）/ `WSM_FETCH_QPS`（25） |
 | `brave` | `BRAVE_API_KEY` | `BRAVE_BASE_URL`（`https://api.search.brave.com`） | `WSM_BRAVE_SEARCH_QPS`（20） |
-| `tavily` | `TAVILY_API_KEY` / `--tavily-api-key` | `TAVILY_BASE_URL`（默认 `https://api.tavily.com`） | `WSM_TAVILY_SEARCH_QPS`（20）/ `WSM_TAVILY_FETCH_QPS`（25） |
+| `tavily` | `TAVILY_API_KEY` / `--tavily-api-key`（可选，留空走 Keyless） | `TAVILY_BASE_URL`（默认 `https://api.tavily.com`） | `WSM_TAVILY_SEARCH_QPS`（20）/ `WSM_TAVILY_FETCH_QPS`（25） |
 | `kagi` | `KAGI_API_KEY` / `--kagi-api-key` | `KAGI_BASE_URL`（默认 `https://kagi.com`） | `WSM_KAGI_SEARCH_QPS`（20）/ `WSM_KAGI_FETCH_QPS`（25） |
-| `firecrawl` | `FIRECRAWL_API_KEY` / `--firecrawl-api-key` | `FIRECRAWL_BASE_URL`（默认 `https://api.firecrawl.dev`） | `WSM_FIRECRAWL_SEARCH_QPS`（20）/ `WSM_FIRECRAWL_FETCH_QPS`（25） |
+| `firecrawl` | `FIRECRAWL_API_KEY` / `--firecrawl-api-key`（可选，留空走 Keyless） | `FIRECRAWL_BASE_URL`（默认 `https://api.firecrawl.dev`） | `WSM_FIRECRAWL_SEARCH_QPS`（20）/ `WSM_FIRECRAWL_FETCH_QPS`（25） |
 | `exa` | `EXA_API_KEY` / `--exa-api-key` | `EXA_BASE_URL`（默认 `https://api.exa.ai`） | `WSM_EXA_SEARCH_QPS`（20）/ `WSM_EXA_FETCH_QPS`（25） |
 | `bocha` | `BOCHA_API_KEY` / `--bocha-api-key` | `BOCHA_BASE_URL`（默认 `https://api.bochaai.com`） | `WSM_BOCHA_SEARCH_QPS`（20）/ `WSM_BOCHA_FETCH_QPS`（25） |
 | `zhipu` | `ZHIPU_API_KEY` / `--zhipu-api-key` | `ZHIPU_BASE_URL`（默认 `https://open.bigmodel.cn`） | `WSM_ZHIPU_SEARCH_QPS`（20）/ `WSM_ZHIPU_FETCH_QPS`（25） |
 | `serper` | `SERPER_API_KEY` / `--serper-api-key` | `SERPER_BASE_URL`（默认 `https://google.serper.dev`） | `WSM_SERPER_SEARCH_QPS`（20）/ `WSM_SERPER_FETCH_QPS`（25） |
 | `youcom` | `YOUCOM_API_KEY` / `--youcom-api-key` | `YOUCOM_BASE_URL`（默认 `https://ydc-index.io`） | `WSM_YOUCOM_SEARCH_QPS`（20）/ `WSM_YOUCOM_FETCH_QPS`（25） |
 | `linkup` | `LINKUP_API_KEY` / `--linkup-api-key` | `LINKUP_BASE_URL`（默认 `https://api.linkup.so`） | `WSM_LINKUP_SEARCH_QPS`（20）/ `WSM_LINKUP_FETCH_QPS`（25） |
-| `jina` | `JINA_API_KEY` / `--jina-api-key` | `JINA_BASE_URL`（默认 `https://r.jina.ai（搜索 s.jina.ai）`） | `WSM_JINA_SEARCH_QPS`（20）/ `WSM_JINA_FETCH_QPS`（25） |
-| `searxng` | `SEARXNG_API_KEY` / `--searxng-api-key` | `SEARXNG_BASE_URL`（默认 `http://127.0.0.1:8888`） | `WSM_SEARXNG_SEARCH_QPS`（20）/ `WSM_SEARXNG_FETCH_QPS`（25） |
+| `jina` | `JINA_API_KEY` / `--jina-api-key` | `JINA_BASE_URL`（默认 `https://r.jina.ai`；搜索 `JINA_SEARCH_BASE_URL` 默认 `https://s.jina.ai`） | `WSM_JINA_SEARCH_QPS`（20）/ `WSM_JINA_FETCH_QPS`（25） |
+| `searxng` | `SEARXNG_API_KEY` / `--searxng-api-key`（可选） | `SEARXNG_BASE_URL`（默认 `http://127.0.0.1:8888`） | `WSM_SEARXNG_SEARCH_QPS`（20） |
+| `staan` | `STAAN_API_KEY` / `--staan-api-key`（必填） | `STAAN_BASE_URL`（默认 `https://api.staan.ai`） | `WSM_STAAN_SEARCH_QPS`（20，仅 search） |
+| `marginalia` | `MARGINALIA_API_KEY` / `--marginalia-api-key`（可选，留空用 `public`） | `MARGINALIA_BASE_URL`（默认 `https://api2.marginalia-search.com`） | `WSM_MARGINALIA_SEARCH_QPS`（1，仅 search） |
+| `wikipedia` | 无（不支持也不需要 Key） | `WIKIPEDIA_BASE_URL`（默认 `https://{lang}.wikipedia.org`，支持 `{lang}` 占位） | `WSM_WIKIPEDIA_SEARCH_QPS`（2，仅 search） |
+| `ollama` | `OLLAMA_API_KEY` / `--ollama-api-key`（必填） | `OLLAMA_BASE_URL`（默认 `https://ollama.com`） | `WSM_OLLAMA_SEARCH_QPS`（2）/ `WSM_OLLAMA_FETCH_QPS`（5） |
+
+Wikipedia 专属附加参数：
+- `--wikipedia-lang <code>` / `WIKIPEDIA_LANG`（默认 `en`）：维基百科语言代码（2–12 位小写字母或 `-`，如 `en`、`zh`、`simple`、`zh-yue`）；`web_search` 的 `lang` 入参可单次覆盖。
+- `--wikipedia-user-agent <ua>` / `WIKIPEDIA_USER_AGENT`：发往 MediaWiki 的 `User-Agent`（默认 `web-search-mcp/<version> (https://github.com/Hammerklavier-cn/web-search-mcp)`，符合 Wikimedia UA 政策）。
 
 Environment-only setting:
 
@@ -61,20 +69,30 @@ Environment-only setting:
 
 - **HTTP mode**: keys arrive per request in `Authorization: Bearer <key>` (scheme
   `Bearer` is case-insensitive; token is trimmed and must be non-empty). The key
-  used belongs to whoever sent the HTTP request; `--deepseek-api-key` /
-  `--brave-api-key` env vars are ignored on HTTP requests because `resolve_key`
-  finds HTTP request headers in the tool context. Missing or malformed headers
-  return a `MissingCredentials` MCP error without touching upstream.
-- **stdio mode**: a single static key is read at startup from `--deepseek-api-key`
-  / `DEEPSEEK_API_KEY` (when `--provider deepseek`) or `--brave-api-key` /
-  `BRAVE_API_KEY` (when `--provider brave`). stdio mode also accepts an
-  `Authorization` header if injected by a client, falling back to the static key.
-  For any new provider `--provider <name>` reads `--<name>-api-key` / `<NAME>_API_KEY`.
-  **SearXNG exception**: `/searxng` works without any API key — when no client
-  Bearer key and no static key are present it falls back to a local-only anonymous
-  sentinel for rate-limit/cache bucketing and sends no `Authorization` header to
-  the SearXNG instance (set `SEARXNG_API_KEY` or send Bearer to use an
-  authenticated instance).
+  used belongs to whoever sent the HTTP request; server-side `<NAME>_API_KEY` env
+  vars are ignored on HTTP requests because `resolve_key` finds HTTP request
+  headers in the tool context. Missing or malformed headers on a key-required
+  route return a `MissingCredentials` MCP error without touching upstream.
+- **stdio mode**: a single static key is read at startup from `--<name>-api-key`
+  / `<NAME>_API_KEY` matching `--provider <name>`. stdio tool handlers also accept
+  an injected `Authorization` header when present, falling back to the static key.
+- **Keyless exceptions**: `/searxng`, `/tavily`, `/firecrawl`, `/marginalia` and
+  `/wikipedia` work without any API key. When no Bearer/static key is present:
+  - `searxng`: local sentinel for rate-limit/cache only, no `Authorization` sent
+    upstream (set `SEARXNG_API_KEY` or send Bearer to authenticate to a protected
+    instance, forwarded as Bearer).
+  - `tavily`: local sentinel, adapter sends `X-Tavily-Access-Mode: keyless` and no
+    `Authorization` header.
+  - `firecrawl`: local sentinel, adapter sends no `Authorization` header to
+    `/v2/search` or `/v2/scrape`.
+  - `marginalia`: local sentinel, adapter sends literal `API-Key: public`
+    upstream; a real Bearer/`MARGINALIA_API_KEY` is sent as `API-Key: <key>`.
+  - `wikipedia`: adapter never sends any auth header and ignores keys entirely;
+    `key_env` in `/api/info` metadata is `""`.
+  For all keyless modes, anonymous callers share one local rate-limit/cache bucket
+  (except Wikipedia if caller supplies arbitrary Bearer — it is never forwarded
+  and only affects local bucketing). Supplying a personal key isolates cache and
+  per-key rate-limit buckets by key fingerprint.
 
 ## Caching (`src/cache.rs`)
 
@@ -102,9 +120,12 @@ buckets per provider and capability (`src/context.rs`):
   search quota).
 - `fetch_limiter` (`--fetch-qps`): DeepSeek `web_fetch`.
 - `brave_search_limiter` (`--brave-search-qps`): Brave `web_search`.
-- For each additional provider `<name>`: `<name>_search_limiter` and
+- For legacy additional providers `<name>`: `<name>_search_limiter` and
   `<name>_fetch_limiter` (`WSM_<NAME>_SEARCH_QPS` default 20, `WSM_<NAME>_FETCH_QPS`
   default 25). Serper uses `serper_search_limiter` for both text and image search.
+- `staan`, `marginalia` and `wikipedia` have only `<name>_search_limiter` (default
+  20, 1 and 2 QPS respectively; anonymous callers share the sentinel key bucket).
+  `ollama` has `ollama_search_limiter` (2 QPS) and `ollama_fetch_limiter` (5 QPS).
 
 Because they run before the cache, cache hits also consume a local rate-limit
 token (protecting the server and upstream equally). Exceeding the local limit

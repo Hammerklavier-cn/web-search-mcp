@@ -1,24 +1,25 @@
 # Providers, tools and upstream semantics
 
 How unified tool calls map onto upstream search APIs (DeepSeek, Brave, Tavily,
-Kagi, Firecrawl, Exa, Bocha, Zhipu, Serper, You.com, Linkup, Jina and SearXNG),
-their exact parameter limits, result shapes, and error/retry behavior.
+Kagi, Firecrawl, Exa, Bocha, Zhipu, Serper, You.com, Linkup, Jina, SearXNG, Staan,
+Marginalia, Wikipedia and Ollama Web Search), their exact parameter limits,
+result shapes, and error/retry behavior.
 
 All tool handlers return **structured results**: JSON serialized into
 `structuredContent` (and mirrored in `content` as JSON text).
 
 
-## 供应商总览（共 13 家）
+## 供应商总览（共 17 家）
 
-所有供应商均提供客户端 `Authorization: Bearer <key>` 到上游鉴权的转换（SearXNG 可无 Key）。返回值统一为 `SearchResponse` / `FetchResponse` / `ImageSearchResponse` 结构（见各节与下方 DeepSeek/Brave 字段说明）；各供应商 `count` 上限和工具入参按自家规则在本地校验。
+所有带 Key 供应商均提供客户端 `Authorization: Bearer <key>` 到上游鉴权格式的转换；SearXNG、Tavily、Firecrawl、Marginalia、Wikipedia 支持无 Key 调用（见各行说明）。返回值统一为 `SearchResponse` / `FetchResponse` / `ImageSearchResponse` 结构；各供应商 `count` 上限和工具入参按自家规则在本地校验。
 
 | 路由 / stdio `--provider` | Feature flag | 工具 | 上游鉴权头 | `count` 范围 |
 |---|---|---|---|---|
 | `/deepseek` | `deepseek` | `web_search`, `image_search`（文生图/以图搜图）, `web_fetch` | `Authorization: Bearer` | 1–50 |
 | `/brave` | `brave` | `web_search` | `X-Subscription-Token` | 1–20 |
-| `/tavily` | `tavily` | web_search, web_fetch | `Bearer` | 1–20 |
+| `/tavily` | `tavily` | web_search, web_fetch | `Bearer` 或 Keyless（`X-Tavily-Access-Mode: keyless`） | 1–20 |
 | `/kagi` | `kagi` | web_search, web_fetch | `Bearer` | 1–1024 |
-| `/firecrawl` | `firecrawl` | web_search, web_fetch | `Bearer` | 1–50 |
+| `/firecrawl` | `firecrawl` | web_search, web_fetch | `Bearer` 或 Keyless（无认证头） | 1–50 |
 | `/exa` | `exa` | web_search, web_fetch | `x-api-key` | 1–100 |
 | `/bocha` | `bocha` | web_search | `Bearer` | 1–50 |
 | `/zhipu` | `zhipu` | web_search | `Bearer` | 1–50（搜狗 10–50 步长10） |
@@ -26,7 +27,11 @@ All tool handlers return **structured results**: JSON serialized into
 | `/youcom` | `youcom` | web_search | `X-API-Key` | 1–100 |
 | `/linkup` | `linkup` | web_search | `Bearer` | 1–20 |
 | `/jina` | `jina` | web_search, web_fetch | `Bearer` | 1–20 |
-| `/searxng` | `searxng` | web_search | `可选/无需 Key` | 1–50（本地截断） |
+| `/searxng` | `searxng` | web_search | 可选 `Bearer` / 无认证头 | 1–50（本地截断） |
+| `/staan` | `staan` | web_search | `Authorization: Bearer` | 1–10（每页固定 10，本地截断） |
+| `/marginalia` | `marginalia` | web_search | `API-Key`（匿名时字面量 `public`） | 1–50（可省略走上游默认） |
+| `/wikipedia` | `wikipedia` | web_search | 无（不需要 Key） | 1–50（映射 `limit`，默认 10） |
+| `/ollama` | `ollama` | `web_search`, `web_fetch` | `Authorization: Bearer` | 1–10（可省略走上游默认 3） |
 
 
 ## MCP error semantics (`src/tools_common.rs`)
@@ -35,7 +40,9 @@ Two failure styles are deliberately distinguished:
 
 1. **Protocol errors (`Err(ErrorData)` → JSON-RPC error, typically `-32602`)**:
    - `Error::InvalidParam` — local parameter validation failed.
-   - `Error::MissingCredentials` — no valid API key supplied.
+   - `Error::MissingCredentials` — no valid API key supplied on a key-required
+     provider route (`searxng`, `tavily`, `firecrawl`, `marginalia` and `wikipedia`
+     fall back to keyless operation instead).
    - Parameter validation runs **before** local rate limiting, cache and any HTTP
      call to upstream. Invalid requests never consume upstream quota.
 2. **Tool-level errors (`CallToolResult` with `isError: true` and payload
@@ -241,9 +248,10 @@ functions and is unit-tested against boundary values (see `tests/`).
 
 Feature flag：`tavily`。默认上游 Base URL `https://api.tavily.com`（`TAVILY_BASE_URL` / `--tavily-base-url` 覆盖）。面向 LLM 的网页搜索与网页正文提取，提供 `web_search` 与 `web_fetch`。
 
-认证与配置：
-- HTTP 模式：客户端携带 `Authorization: Bearer <Tavily API Key>`，服务端原样转发为上游 `Authorization: Bearer <key>`。
-- stdio 模式：`TAVILY_API_KEY`（或 `--tavily-api-key`）。
+认证与配置（支持官方 Keyless）：
+- **带 Key**：HTTP 客户端携带 `Authorization: Bearer <Tavily API Key>`，服务端原样转发为上游 `Authorization: Bearer <key>`；stdio 使用 `TAVILY_API_KEY`（或 `--tavily-api-key`）。
+- **Keyless（免 API Key）**：HTTP 可省略 `Authorization`（stdio 可不设 `TAVILY_API_KEY`）。此时 handler 使用本地哨兵 `KEYLESS_KEY` 分桶限流与缓存（匿名请求共享该桶），适配器向 `/search` 和 `/extract` 发送 `X-Tavily-Access-Mode: keyless` 头且**绝不发送 `Authorization` 头**或哨兵字符串。
+- Keyless 额度由 Tavily 按出口 IP 限流（未公开固定数值）；带 Key 免费 Researcher 套餐为每月 1,000 credits（无需信用卡，basic search 1 credit、advanced 2 credits）。
 - 本地 QPS：`WSM_TAVILY_SEARCH_QPS`（默认 `20`）、`WSM_TAVILY_FETCH_QPS`（默认 `25`）。缓存 provider 名为 `"tavily"`，搜索指纹包含 `SearchRequest` 与 Tavily 专属选项。
 
 ### 上游端点
@@ -290,7 +298,8 @@ Extract → `FetchResponse`：`title` ← 匹配请求 URL 的结果（否则首
 ### 错误与重试
 
 - 常见错误包 `{"detail":{"error":"..."}}`（以及 `{"error":{"code","message"}}`、FastAPI 422 `detail` 数组）由适配器规范化为清晰消息。
-- 重试：408 / 429 / 5xx 及传输/超时错误按退避重试（429 遵守 `Retry-After`）；400 / 401 / 403 / 432–434 等其余 4xx 不重试。错误消息绝不包含 API Key。
+- 重试：带 Key 请求对 408 / 429 / 5xx 及传输/超时错误按退避重试（429 遵守 `Retry-After`）；400 / 401 / 403 / 432–434 等其余 4xx 不重试。
+- **Keyless 429 不自动重试**：匿名模式下命中上游限流会直接单次返回（不对 `Retry-After` 空等重试），错误消息附带“改用 Bearer / `TAVILY_API_KEY` 升级额度”提示。错误消息绝不包含 API Key。
 ---
 
 ## Kagi（`POST /kagi`，stdio `--provider kagi`）
@@ -339,7 +348,10 @@ Feature flag：`kagi`。默认上游 Base URL `https://kagi.com`（`KAGI_BASE_UR
 
 ## Firecrawl（`POST /firecrawl`，stdio `--provider firecrawl`）
 
-Feature flag：`firecrawl`。上游 Base URL 默认 `https://api.firecrawl.dev`（`FIRECRAWL_BASE_URL` 覆盖）。提供 `web_search` 与 `web_fetch`，使用 **v2 API**（v1 已下线返回 HTTP 410）。客户端 `Authorization: Bearer <key>` 原样转发为 Firecrawl Bearer 鉴权；stdio 使用 `FIRECRAWL_API_KEY`。
+Feature flag：`firecrawl`。上游 Base URL 默认 `https://api.firecrawl.dev`（`FIRECRAWL_BASE_URL` 覆盖）。提供 `web_search` 与 `web_fetch`，使用 **v2 API**（v1 已下线）。
+
+- **带 Key**：HTTP 客户端的 `Authorization: Bearer <key>` 原样转发为 Firecrawl Bearer 鉴权；stdio 使用 `FIRECRAWL_API_KEY`。
+- **Keyless（免 Key）**：HTTP 省略 `Authorization` 或 stdio 不设 Key 时，handler 使用本地哨兵 `KEYLESS_KEY` 共享限流/缓存桶，适配器调用 `POST {base}/v2/search` 或 `/v2/scrape` 时**完全不带 `Authorization` 头**（空 Bearer 头会被上游判 401）。Keyless 按服务器出口 IP 每天限制请求数和 credits（耗尽返回 429，不自动重试并返回升级提示）；免费 API Key 可获 1,000 credits 免费额度与更高限流。
 
 - 本地 QPS：`WSM_FIRECRAWL_SEARCH_QPS`（默认 `20`）、`WSM_FIRECRAWL_FETCH_QPS`（默认 `25`）。
 
@@ -369,7 +381,7 @@ Feature flag：`firecrawl`。上游 Base URL 默认 `https://api.firecrawl.dev`�
 ### 结果映射与错误
 
 - `title` ← `title`（回退 `metadata.title`），`snippet` ← `description`（回退约 300 字符 Markdown 摘要），`summary` ← `description`（回退 Markdown），`content` 仅 `need_content=true` 时有值；`site_name`/`site_icon`/`date` 取自 `metadata` 字段；`rerank_score`/`authority` 为 `null`。
-- 本地非法参数（`InvalidParam`）和缺 Key（`MissingCredentials`）返回协议错误；非 2xx 和 2xx 中 `success:false` 或带 `error` 映射为上游错误（不含 Key）。`400/401/402/403/404` 不重试，`408/429/5xx` 退避重试（尊重 `Retry-After`）。
+- 本地非法参数（`InvalidParam`）返回协议错误；缺 Key 会走 Keyless（不再返回 `MissingCredentials`）；非 2xx 和 2xx 中 `success:false` 或带 `error` 映射为上游错误（不含 Key）。带 Key 时 `400/401/402/403/404` 不重试，`408/429/5xx` 退避重试（尊重 `Retry-After`）；Keyless 429 单次失败不重试。
 ---
 
 ## Exa（`POST /exa`，stdio `--provider exa`）
@@ -686,3 +698,122 @@ search:
 - `site_name` ← `engine` → `engines` 首个非空元素 → URL host，`date` ← `publishedDate`（字符串/数字透传）
 - `site_icon`、`rerank_score`、`authority` 恒为 `null`（SearXNG 的 `img_src`/`thumbnail` 是预览图，不作为站点图标）
 - 本地限流 `WSM_SEARXNG_SEARCH_QPS`（默认 `20`）；stdio 可选 Key `SEARXNG_API_KEY`。
+
+---
+
+## Staan（欧洲搜索索引，`POST /staan`，stdio `--provider staan`）
+
+Feature flag：`staan`。上游 Base URL 默认 `https://api.staan.ai`（`STAAN_BASE_URL` 覆盖），仅暴露 **`web_search`**（`POST {base}/v2/search/web`）。Staan 基于 Qwant / Ecosia 背后的欧洲搜索基础设施（European Search Perspective），提供官方 JSON 结果。Staan 的 `/v1/fetch` 抓取接口处于 Beta 且需单独邮件申请开通，因此本服务不提供 Staan `web_fetch`。
+
+- 鉴权：必填 API Key。HTTP 客户端发 `Authorization: Bearer <STAAN_API_KEY>`，原样作为上游 Bearer 头发送；stdio 用 `STAAN_API_KEY` / `--staan-api-key`。未提供 Key 返回 `-32602` 协议错误。
+- 免费额度：官方 pricing 页当前写明每账户每月免费 credits（标准 Web Search 1 credit/次，AI 搜索 2 credits/次；pricing 页写 2,000 免费 credits/月，文档介绍页仍写 1,000 次，**以控制台实际到账为准**）。限速最高 20 QPS。
+- 市场限制：**仅支持 `fr-fr`、`en-us`、`de-de` 三个市场**（法语、英语、德语），不支持中文市场。建议英文/欧洲语言关键词查询。
+
+### `web_search` 参数
+
+| 参数 | 映射 / 约束 | 说明 |
+| --- | --- | --- |
+| `query` | `q`，1–400 Unicode 字符 | 非全空白；超长 400 本地直接拒绝（上游也返回 400）。支持 `site:` / `-site:` |
+| `market` | `market`，默认 `en-us` | 仅允许 `fr-fr` / `en-us` / `de-de`（上游默认 `fr-fr`，本服务工具默认改为 `en-us`） |
+| `count` | 本地截断，1–10 | 上游每页固定 10 条；不发送非 10 的 `count`，映射后本地 `truncate` |
+| `offset` | `offset`（上游结果偏移），页码 0–3 | 0 基页码，转换为上游 `offset = page * 10`（0、10、20、30），最多翻到第 4 页（40 条） |
+| `safesearch` | `safesearch` | `off` → `off`；`moderate` / `strict` → `strict`（上游只接受 `off`/`strict`） |
+| `include_domains` | `include_domains` | 可选，最多 20 项；与 `exclude_domains` 互斥。小写、无协议、不以 `www.` 开头，支持 `domain` 或 `domain/path` |
+| `exclude_domains` | `exclude_domains` | 可选，最多 20 项；规则同上 |
+| `use_cache` | — | 单请求缓存控制 |
+
+### 结果映射与错误
+
+- `title` ← `title`，`url` ← `url`（空 `url` 跳过），`snippet` / `summary` ← `snippet`，`content` ← `""`。
+- `site_name` ← 非空 `hostname`（否则取 URL host），`site_icon` ← `favicon_url`；`date`、`rerank_score`、`authority` 为 `null`。
+- 本地 QPS：`WSM_STAAN_SEARCH_QPS`（默认 `20`）。错误 `400`（参数非法）/ `401`（Key 无效）/ `403` 不重试；`429` / `5xx` 按标准退避重试。
+
+---
+
+## Marginalia（独立小站搜索，`POST /marginalia`，stdio `--provider marginalia`）
+
+Feature flag：`marginalia`。上游 Base URL 默认 `https://api2.marginalia-search.com`（`MARGINALIA_BASE_URL` 覆盖），端点为新版 `GET {base}/search`（不是已废弃的旧 `/public/` 路径）。仅暴露 **`web_search`**。Marginalia 是独立爬取的“小网”索引，偏向个人博客、独立站点与非商业文档，适合作为主流搜索引擎之外的补充来源。
+
+> **许可证（重要）**：使用 `public` 共享 Key 或免费个人 Key 时，返回结果许可为 **CC-BY-NC-SA 4.0**（仅限非商业用途，需署名并以相同方式共享）。商业用途必须购买商业 Key。该约束已写入工具描述与 `instructions` 供模型参考。
+
+### 鉴权与限流（默认 Keyless）
+
+- 免 Key：HTTP 不带 `Authorization`（或 stdio 不设 `MARGINALIA_API_KEY`）时，handler 使用本地哨兵 `ANONYMOUS_KEY`（`"marginalia-anonymous"`）仅做限流/缓存分桶；适配器向上游发送字面量 **`API-Key: public`**，绝不发送哨兵字符串或 `Authorization` 头。
+- 个人 Key：客户端发 `Authorization: Bearer <个人 Key>`（或 stdio 设 `MARGINALIA_API_KEY`），适配器转换为上游 `API-Key: <key>` 头（不是 Bearer），缓存与限流按该 Key 指纹隔离。
+- `public` Key 被所有用户共享，常触发 QPM 配额限制：匿名模式遇到 `429` 或配额类 `503`（含 `limit`/`exceed`/`quota`/`qpm`）**不自动重试**，直接返回工具级错误并提示“约 60 秒后重试或提供个人 API-Key”。本地默认 `WSM_MARGINALIA_SEARCH_QPS` 为保守的 **`1`** QPS。
+
+### `web_search` 参数
+
+| 参数 | 上游参数 | 约束 / 说明 |
+| --- | --- | --- |
+| `query` | `query`（注意不是 `q`） | 1–1000 Unicode 字符，非全空白 |
+| `count` | `count` | `None` 省略（上游默认）或 1–50（上游支持 1–100，本地统一上限 50） |
+| `offset` | `page` | 0–99 的 0 基页码，映射为 1 基 `page = offset + 1`（仅在提供 `offset` 时发送） |
+| `max_per_domain` | `dc` | 可选 1–100，限制同一域名最多返回多少条结果（用于去重多样化） |
+| `safesearch` | `nsfw` | `off` → `0`，`moderate` / `strict` → `1`（上游 `nsfw=1` 只是实验性极端结果过滤，非严格 SafeSearch）；省略使用上游默认 |
+| `use_cache` | — | 单请求缓存控制 |
+
+### 结果映射
+
+- `title` ← `title`，`url` ← `url`（空 `url` 跳过），`snippet` 与 `summary` ← `description`（缺失时为空串），`content` ← `""`。
+- `site_name` ← URL 的 host；`site_icon`、`date`、`rerank_score`、`authority` 均为 `null`。
+
+---
+
+## Wikipedia（MediaWiki REST，`POST /wikipedia`，stdio `--provider wikipedia`）
+
+Feature flag：`wikipedia`。端点 `GET {base}/w/rest.php/v1/search/page`。仅暴露 **`web_search`**，**完全不需要 API Key**（`key_env` 元数据为 `""`，适配器忽略所有 Key 且从不发送认证头）。
+
+### Base URL、语言与 User-Agent
+
+- `WIKIPEDIA_BASE_URL` 默认 `https://{lang}.wikipedia.org`：含 `{lang}` 占位符时按有效语言代码替换；若用户改成不含 `{lang}` 的固定地址（如测试 mock 或镜像站），则原样使用该基地址。
+- 语言代码取工具参数 `lang`，未传则用 `WIKIPEDIA_LANG`（默认 `en`）。严格校验 **2–12 位小写 ASCII 字母或连字符 `-` 且首字符必须是字母**（如 `en`、`zh`、`simple`、`zh-yue`），拒绝大写、下划线、点号、斜杠等以防域名注入。有效语言会写入缓存参数指纹，不同语言不会串缓存。
+- 上游 `User-Agent` 默认 `web-search-mcp/<version> (https://github.com/Hammerklavier-cn/web-search-mcp)`（遵循 Wikimedia User-Agent 政策），可用 `WIKIPEDIA_USER_AGENT` 覆盖。本地限速 `WSM_WIKIPEDIA_SEARCH_QPS` 默认 `2` QPS。
+
+### `web_search` 参数
+
+| 参数 | 映射 / 约束 | 说明 |
+| --- | --- | --- |
+| `query` | `q`，1–300 Unicode 字符 | 非全空白；维基百科条目关键词/标题检索（非开放网页通用搜索） |
+| `count` | `limit`，默认 10，1–50 | 上游 REST 端点支持 1–100，本服务遵循统一 50 上限 |
+| `lang` | 语言代码（可选） | 覆盖 `WIKIPEDIA_LANG`，如 `en`、`zh`、`simple` |
+| `offset` | 仅支持省略或 `0` | MediaWiki REST `/v1/search/page` 不支持偏移/翻页参数，`offset > 0` 本地报 `InvalidParam` |
+| `use_cache` | — | 单请求缓存控制 |
+
+### 结果映射与错误
+
+- 上游 `pages[]`：`key` 用于通过 `url::Url` 编码拼接文章 URL（`<base>/wiki/<key>`），`title`（缺失回退 `key` 去下划线），`excerpt` 含 `<span class="searchmatch">` 等 HTML 标签——适配器用内置纯 Rust 清洗器去标签并解码常见 HTML 实体后填入 `snippet`。
+- `summary`：有 `description`（维基短描述）时为 `"{description} — {excerpt}"`，否则为 `excerpt`；`site_name` 为 `"Wikipedia"`；`content`、`site_icon`、`date`、`rerank_score`、`authority` 为空/`null`。
+- 错误：MediaWiki 错误体（如 `{"error":"parameter-validation-failed","messageTranslations":{"en":"..."}}`）已由 `Error::from_upstream` 提取 `messageTranslations.en` 人类可读文本，不会只显示机器错误码；`400`/`404` 不重试，`5xx`/网络错误按标准策略重试。
+
+---
+
+## Ollama Web Search（Ollama 云端搜索，`POST /ollama`，stdio `--provider ollama`）
+
+Feature flag：`ollama`。上游 Base URL 默认 `https://ollama.com`（`OLLAMA_BASE_URL` 覆盖），端点为 `POST {base}/api/web_search` 与 `POST {base}/api/web_fetch`。提供 **`web_search` 与 `web_fetch`** 两个工具。
+
+> **注意**：这是 **Ollama 官方云端托管 API**，不是本地 `http://127.0.0.1:11434` Ollama 守护进程的内建功能。需要在 `https://ollama.com/settings/keys` 创建免费 Ollama 账号的 API Key。
+
+- 鉴权：必填 Bearer Key。HTTP 客户端发 `Authorization: Bearer <OLLAMA_API_KEY>` 原样透传；stdio 用 `OLLAMA_API_KEY` / `--ollama-api-key`。不带 Key 返回 `-32602` 协议错误。
+- 免费政策：官方声明免费 Ollama 账号包含一定量的 web search/fetch 额度，但**未公布具体免费次数与限速数值**；用量计入云端账户配额（超额可能返回 `402` 或 `429`，近期云端计费政策有调整，以账户后台 `/api/usage` / `/api/balance` 为准）。
+- 本地 QPS：`WSM_OLLAMA_SEARCH_QPS` 默认 `2`，`WSM_OLLAMA_FETCH_QPS` 默认 `5`（保守默认值）。
+
+### `web_search` 参数（`POST {base}/api/web_search`）
+
+| 参数 | 上游字段 | 约束 / 说明 |
+| --- | --- | --- |
+| `query` | `query` | 1–10000 Unicode 字符，非全空白 |
+| `count` | `max_results` | 1–10；**省略时不发送**，使用上游默认 **3** 条（上游最大 10） |
+| `need_content` | 本地字段 | 默认 `false`。Ollama 搜索结果 `content` 是相关正文片段：默认放 `snippet`/`summary`；为 `true` 时也写入结果 `content` 字段 |
+| `use_cache` | — | 单请求缓存控制 |
+
+结果映射：`title` ← `title`，`url` ← `url`（空跳过），`snippet`/`summary` ← `content`，`content` 按 `need_content` 决定，`site_name` 为去 `www.` 的 URL host；`site_icon`、`date`、`rerank_score`、`authority` 为 `null`。
+
+### `web_fetch` 参数（`POST {base}/api/web_fetch`）
+
+- 参数：`url`（HTTP/HTTPS、含 host、无 userinfo、≤ 8192 字符）、`use_cache`。
+- 请求体 `{"url": url}`；返回 `{"title","content","links"}` 中 `title` 与 `content`（Markdown 正文）映射为 `FetchResponse`（`links` 忽略）。
+
+### 错误与重试
+
+- 错误体 `{"error":"..."}` 直接解析为错误消息。`401`（Key 无效）和 `402`（云端配额/账单额度耗尽）**绝不重试**，直接返回 `is_error: true` 工具错误；`429` 按 `Retry-After` 退避重试；`5xx` 与网络/超时错误按标准策略重试。

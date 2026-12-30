@@ -106,7 +106,7 @@ pub fn Home() -> impl IntoView {
                                     if list.len() > 6 { " 等" } else { "" }
                                 )
                             }
-                            _ => "web-search-mcp 是支持 13 家内置搜索与抓取供应商（DeepSeek、Brave、Tavily、Kagi、Exa、SearXNG 等）的高性能 MCP 服务器：HTTP 多路径分流 + stdio 本地模式，把搜索、图像与网页抓取干净地接入你的 Agent。".to_string(),
+                            _ => "web-search-mcp 是支持 17 家内置搜索与抓取供应商（DeepSeek、Brave、Tavily、Kagi、Exa、SearXNG、Staan、Marginalia、Wikipedia、Ollama 等）的高性能 MCP 服务器：HTTP 多路径分流 + stdio 本地模式，把搜索、图像与网页抓取干净地接入你的 Agent。".to_string(),
                         }}
                     </p>
                     <div class="md-hero-actions home-actions">
@@ -424,11 +424,7 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                             .unwrap_or_default();
                         let path = provider_path(&meta);
                         let url = format!("{}{}", origin.trim_end_matches('/'), path);
-                        let key_env = if meta.key_env.is_empty() {
-                            crate::api::default_key_env(&meta.id)
-                        } else {
-                            meta.key_env.clone()
-                        };
+                        let key_env = meta.key_env.clone();
                         let optional = key_optional(&meta);
                         let server_name = format!("web-search-{}", meta.id);
                         let current_tab = tab.get();
@@ -444,8 +440,10 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                                         "claude mcp add --transport http {server_name} \\\n  \"{url}\" \\\n  --header \"Authorization: Bearer <{key_env}>\""
                                     )
                                 };
-                                let note = if optional {
-                                    format!("这条命令会把 {path} 端点注册进 Claude Code。{}（如 {}）默认无需 API Key；若你的实例额外配置了鉴权，可自行追加 --header \"Authorization: Bearer <你的 Key>\"。", meta.display_name, meta.auth_label)
+                                let note = if meta.key_env.is_empty() {
+                                    format!("这条命令会把 {path} 端点注册进 Claude Code。{} 无需 API Key，也不读取 Authorization 头。", meta.display_name)
+                                } else if optional {
+                                    format!("这条命令会把 {path} 端点注册进 Claude Code。{} 默认无需 API Key（上游鉴权：{}）；如需使用个人额度或受保护实例，可自行追加 --header \"Authorization: Bearer <你的 Key>\"。", meta.display_name, meta.auth_label)
                                 } else {
                                     format!("这条命令会把 {path} 端点注册进 Claude Code（上游鉴权方式：{}）。每次 MCP 请求都会通过 --header 带上你的 Bearer Key，服务端不保存它。", meta.auth_label)
                                 };
@@ -476,8 +474,10 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                                     })
                                 };
                                 let code = serde_json::to_string_pretty(&value).unwrap_or_default();
-                                let note = if optional {
-                                    format!("{} 上游鉴权为「{}」，默认可不配置 Authorization 头；如你的自托管实例要求 Key，可在 headers 中自行添加 \"Authorization\": \"Bearer ${{...}}\"（环境变量 {key_env} 可选）。", meta.display_name, meta.auth_label)
+                                let note = if meta.key_env.is_empty() {
+                                    format!("{} 无需 API Key，直接连接 {} 端点即可。", meta.display_name, path)
+                                } else if optional {
+                                    format!("{} 上游鉴权为「{}」，默认可不配置 Authorization 头；如需个人额度或自定义凭证，可在 headers 中添加 \"Authorization\": \"Bearer ${{...}}\"（环境变量 {key_env} 可选）。", meta.display_name, meta.auth_label)
                                 } else {
                                     format!("请先在系统环境变量中设置 {key_env} 为真实 Key；若你的客户端不做环境变量展开，也可直接把 ${{...}} 替换为实际 Key（注意别提交到公开仓库）。服务端会把 Bearer Key 转换为上游所需的 {} 凭证。", meta.auth_label)
                                 };
@@ -489,33 +489,53 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                                 }.into_any()
                             },
                             "stdio" => {
-                                let shell = if optional {
-                                    format!(
-                                        "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\n# {key_env} 可选：{} 通常无需 API Key\nweb-search-mcp --transport stdio --provider {}",
-                                        meta.display_name, meta.id
+                                let (shell, value) = if key_env.is_empty() {
+                                    (
+                                        format!(
+                                            "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程（{} 无需 API Key）\nweb-search-mcp --transport stdio --provider {}",
+                                            meta.display_name, meta.id
+                                        ),
+                                        serde_json::json!({
+                                            "mcpServers": {
+                                                server_name: {
+                                                    "command": "web-search-mcp",
+                                                    "args": ["--transport", "stdio", "--provider", meta.id]
+                                                }
+                                            }
+                                        }),
                                     )
                                 } else {
-                                    format!(
-                                        "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\nexport {key_env}=\"<{key_env}>\"\nweb-search-mcp --transport stdio --provider {}",
-                                        meta.id
-                                    )
-                                };
-                                let mut env_map = serde_json::Map::new();
-                                env_map.insert(
-                                    key_env.clone(),
-                                    serde_json::Value::String(if optional { "<可选，无需 Key 可留空>".into() } else { format!("<{key_env}>") }),
-                                );
-                                let value = serde_json::json!({
-                                    "mcpServers": {
-                                        server_name: {
-                                            "command": "web-search-mcp",
-                                            "args": ["--transport", "stdio", "--provider", meta.id],
-                                            "env": serde_json::Value::Object(env_map),
+                                    let shell = if optional {
+                                        format!(
+                                            "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\n# {key_env} 可选：不设置时走免 Key 通道\nweb-search-mcp --transport stdio --provider {}",
+                                            meta.id
+                                        )
+                                    } else {
+                                        format!(
+                                            "# 本地 stdio 模式无需启动网页服务，由客户端拉起子进程\nexport {key_env}=\"<{key_env}>\"\nweb-search-mcp --transport stdio --provider {}",
+                                            meta.id
+                                        )
+                                    };
+                                    let mut env_map = serde_json::Map::new();
+                                    env_map.insert(
+                                        key_env.clone(),
+                                        serde_json::Value::String(if optional { "<可选，留空则走 Keyless>".into() } else { format!("<{key_env}>") }),
+                                    );
+                                    let value = serde_json::json!({
+                                        "mcpServers": {
+                                            server_name: {
+                                                "command": "web-search-mcp",
+                                                "args": ["--transport", "stdio", "--provider", meta.id],
+                                                "env": serde_json::Value::Object(env_map),
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                    (shell, value)
+                                };
                                 let json_code = serde_json::to_string_pretty(&value).unwrap_or_default();
-                                let note = if optional {
+                                let note = if key_env.is_empty() {
+                                    format!("stdio 模式无需配置 {} 的任何 API Key；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。", meta.display_name)
+                                } else if optional {
                                     format!("stdio 模式从启动时的环境变量读取固定 Key：{key_env} 对 {} 是可选的（{}）；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。", meta.display_name, meta.auth_label)
                                 } else {
                                     format!("stdio 模式只读取启动时的环境变量 {key_env} 作为固定 Key（上游鉴权：{}）；所有日志都走 stderr，不会污染 stdout 的 MCP 通信。", meta.auth_label)
@@ -529,7 +549,9 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                                 }.into_any()
                             },
                             _ => {
-                                let banner_sub = if optional {
+                                let banner_sub = if meta.key_env.is_empty() {
+                                    format!("{} 上游鉴权为「{}」，无需 API Key 即可直接调用。", meta.display_name, meta.auth_label)
+                                } else if optional {
                                     format!("该供应商上游鉴权为「{}」，无需 API Key 即可调用；若实例额外配置了访问凭证，也可携带 Authorization: Bearer 头。", meta.auth_label)
                                 } else {
                                     format!("HTTP 模式下，API Key 每次请求由客户端的 Authorization: Bearer 头提供（上游鉴权：{}），服务端不保存任何密钥。", meta.auth_label)

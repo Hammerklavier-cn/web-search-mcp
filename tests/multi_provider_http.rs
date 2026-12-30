@@ -36,6 +36,14 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("jina", &["web_search", "web_fetch"]),
     #[cfg(feature = "searxng")]
     ("searxng", &["web_search"]),
+    #[cfg(feature = "staan")]
+    ("staan", &["web_search"]),
+    #[cfg(feature = "marginalia")]
+    ("marginalia", &["web_search"]),
+    #[cfg(feature = "wikipedia")]
+    ("wikipedia", &["web_search"]),
+    #[cfg(feature = "ollama")]
+    ("ollama", &["web_search", "web_fetch"]),
 ];
 
 fn build_ctx() -> Arc<AppContext> {
@@ -65,15 +73,25 @@ async fn all_routes_match_expected_tools_and_info_metadata() {
         client.cancel().await.unwrap();
     }
 
-    // Keyless HTTP access to SearXNG must also work when compiled in.
-    if cfg!(feature = "searxng") {
-        let keyless = common::mcp_client(&format!("http://{addr}/searxng"), None).await;
+    // Keyless HTTP access to key-optional providers must work when compiled in.
+    let keyless_ids: Vec<&str> = [
+        ("searxng", cfg!(feature = "searxng")),
+        ("tavily", cfg!(feature = "tavily")),
+        ("firecrawl", cfg!(feature = "firecrawl")),
+        ("marginalia", cfg!(feature = "marginalia")),
+        ("wikipedia", cfg!(feature = "wikipedia")),
+    ]
+    .into_iter()
+    .filter(|(_, enabled)| *enabled)
+    .map(|(id, _)| id)
+    .collect();
+    for id in keyless_ids {
+        let keyless = common::mcp_client(&format!("http://{addr}/{id}"), None).await;
         let tools = keyless
             .list_tools(None)
             .await
-            .expect("keyless searxng tools/list");
-        assert_eq!(tools.tools.len(), 1);
-        assert_eq!(tools.tools[0].name, "web_search");
+            .unwrap_or_else(|e| panic!("keyless {id} tools/list failed: {e:?}"));
+        assert!(!tools.tools.is_empty(), "keyless {id} returned no tools");
         keyless.cancel().await.unwrap();
     }
 

@@ -220,7 +220,7 @@ pub fn Guide() -> impl IntoView {
                                     </p>
                                     <CodeBlock
                                         title="不带默认 features 编译（provider 可按需挑选）"
-                                        code="# 从 13 个内置 provider feature 中按需组合（deepseek / brave / tavily / kagi /\n# firecrawl / exa / bocha / zhipu / serper / youcom / linkup / jina / searxng）\ncargo build --release --locked \\\n  --no-default-features \\\n  --features deepseek,brave,tavily,serper,http,stdio".to_string()
+                                        code="# 从 17 个内置 provider feature 中按需组合（deepseek / brave / tavily / kagi /\n# firecrawl / exa / bocha / zhipu / serper / youcom / linkup / jina / searxng /\n# staan / marginalia / wikipedia / ollama）\ncargo build --release --locked \\\n  --no-default-features \\\n  --features deepseek,brave,tavily,serper,http,stdio".to_string()
                                     />
                                     <p class="md-hint">
                                         "缺少 web feature 时二进制不内嵌网页，但已编译的各 /<provider> MCP 端点与 /healthz 照常可用。"

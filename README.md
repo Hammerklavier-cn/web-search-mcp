@@ -6,21 +6,57 @@ A high-performance [MCP](https://modelcontextprotocol.io/) server written in Rus
 that exposes web **search & fetch** tools backed by upstream search providers.
 Supported providers:
 
-The server supports **13 providers** (each a Cargo feature and HTTP route):
+The server supports **17 providers** (each a Cargo feature and HTTP route):
 
 - **DeepSeek** (`/deepseek`) — web search, image search (text-to-image and
   image-to-image), page fetch.
 - **Brave Search** (`/brave`) — web search.
 - **Tavily** (`/tavily`), **Kagi** (`/kagi`), **Firecrawl** (`/firecrawl`),
   **Exa** (`/exa`), **Jina** (`/jina`) — web search + page fetch/Markdown extract
-  (Jina uses `r.jina.ai` Reader and `s.jina.ai` Search).
+  (Jina uses `r.jina.ai` Reader and `s.jina.ai` Search). **Tavily and Firecrawl
+  also work without an API key** (official Tavily keyless mode and Firecrawl v2
+  keyless endpoints, subject to upstream per-IP limits).
 - **Bocha** (`/bocha`, 博查), **Zhipu** (`/zhipu`, 智谱), **You.com** (`/youcom`),
   **Linkup** (`/linkup`) — web search.
 - **Serper.dev** (`/serper`) — Google web search + text-to-image search (no fetch).
 - **SearXNG** (`/searxng`) — self-hosted metasearch, works without an API key
   (optional Bearer token forwarded for protected instances).
+- **Staan** (`/staan`) — European web index (Qwant/Ecosia stack) web search with
+  monthly free credits; markets `fr-fr`, `en-us`, `de-de` only.
+- **Marginalia** (`/marginalia`) — independent small-web search; works keyless
+  via the shared `public` API key or a personal `API-Key` (free results under
+  CC-BY-NC-SA 4.0, non-commercial).
+- **Wikipedia** (`/wikipedia`) — keyless official MediaWiki REST search across
+  Wikipedia languages (`lang` parameter, default `WIKIPEDIA_LANG=en`).
+- **Ollama Web Search** (`/ollama`) — Ollama cloud `web_search` + `web_fetch`
+  REST API with a free Ollama account API key (`OLLAMA_API_KEY`).
 
 Full per-provider parameters and limits: [docs/providers.md](docs/providers.md).
+
+### Free / keyless options at a glance
+
+- **No key, official REST**: `/tavily` (keyless mode, search + extract),
+  `/firecrawl` (v2 keyless search + scrape, per-IP daily caps), `/wikipedia`
+  (Wikipedia entries), `/marginalia` (shared `public` key, non-commercial).
+- **Self-hosted**: `/searxng` (point `SEARXNG_BASE_URL` at your own instance with
+  JSON format enabled).
+- **Free monthly allowances with signup** (some already supported):
+  - **Tavily**: 1,000 free credits/month, **no credit card** (basic search 1 credit).
+  - **Staan**: monthly free credits on Web Search (pricing page lists 2,000 free
+    credits/month; check your console) — `fr-fr`/`en-us`/`de-de` markets only.
+  - **Exa**: free Starter allowance (check console). **Firecrawl**: free API key
+    grant for higher limits. **Ollama**: web search/fetch included with a free
+    Ollama account (exact numeric limits unpublished).
+  - **Brave**: since Feb 2026 there is no standalone free plan; plans include $5
+    monthly credit (~1,000 searches on Search) and **require a credit card**.
+  - One-time signup grants (not recurring): **Serper** 2,500 Google queries.
+  - Retired: Bing Web Search API (retired Aug 2025); Google Custom Search JSON API
+    (closed to new customers, shuts down Jan 1, 2027).
+- **Official keyless remote MCP servers (connect directly from your MCP client,
+  not proxied by this server)**:
+  - Parallel (`web_search`, `web_fetch`): `https://mcp.parallel.ai/mcp`
+  - Exa keyless trial (requires direct IPv4 path): `https://mcp.exa.ai/mcp`
+  - You.com free profile (100 queries/day): `https://api.you.com/mcp/free`
 
 Key characteristics:
 
@@ -28,8 +64,9 @@ Key characteristics:
   `/tavily`, etc.), and each client supplies its own provider API key per request
   via `Authorization: Bearer <key>`. The server converts it to whatever the
   upstream expects (`Bearer`, `X-Subscription-Token`, `x-api-key` for Exa,
-  `X-API-KEY` for Serper, `X-API-Key` for You.com; SearXNG works keyless). Keys are
-  never persisted, logged, or used raw as cache keys.
+  `X-API-KEY` for Serper, `X-API-Key` for You.com, `API-Key` for Marginalia).
+  SearXNG, Wikipedia, Marginalia, Tavily and Firecrawl work without a key. Keys
+  are never persisted, logged, or used raw as cache keys.
 - **Two transports**: stateless **Streamable HTTP** (server-to-server, scalable
   behind a reverse proxy) and **stdio** (local MCP clients, key from environment).
 - **Performance & resilience**: pooled HTTP/2 client, retries with backoff only
@@ -173,7 +210,7 @@ WSM_LISTEN=0.0.0.0:8080 WSM_ALLOWED_HOSTS=mcp.example.com web-search-mcp
 DEEPSEEK_API_KEY=sk-... web-search-mcp --transport stdio --provider deepseek
 BRAVE_API_KEY=BSA...    web-search-mcp --transport stdio --provider brave
 TAVILY_API_KEY=tvly-...  web-search-mcp --transport stdio --provider tavily
-# ...all providers: --provider tavily|kagi|firecrawl|exa|bocha|zhipu|serper|youcom|linkup|jina|searxng
+# ...all providers: --provider tavily|kagi|firecrawl|exa|bocha|zhipu|serper|youcom|linkup|jina|searxng|staan|marginalia|wikipedia|ollama
 ```
 
 Common runtime flags (full table in [docs/configuration.md](docs/configuration.md)):
@@ -193,16 +230,23 @@ Common runtime flags (full table in [docs/configuration.md](docs/configuration.m
 |---|---|---|
 | `POST /deepseek` | `Bearer <DeepSeek API key>` | `web_search`, `image_search`, `web_fetch` |
 | `POST /brave` | `Bearer <Brave API key>` | `web_search` |
-| `POST /tavily`, `/kagi`, `/firecrawl`, `/exa`, `/jina` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
+| `POST /tavily`, `/firecrawl` | optional (`Bearer <key>` for account quota; omit for official keyless) | `web_search`, `web_fetch` |
+| `POST /kagi`, `/exa`, `/jina` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
 | `POST /bocha`, `/zhipu`, `/youcom`, `/linkup` | `Bearer <provider API key>` | `web_search` |
 | `POST /serper` | `Bearer <Serper API key>` | `web_search`, `image_search` (text-to-image) |
+| `POST /staan`, `/ollama` | `Bearer <STAAN / OLLAMA API key>` | Staan: `web_search`; Ollama: `web_search`, `web_fetch` |
 | `POST /searxng` | optional (`Bearer <token>` or none) | `web_search` |
+| `POST /marginalia` | optional (none → `API-Key: public`; Bearer → personal key) | `web_search` |
+| `POST /wikipedia` | none required (never sent upstream) | `web_search` |
 | `GET /healthz` | none required | Liveness probe, returns `200 ok` |
 
-In HTTP mode a missing or malformed `Authorization` header is rejected as an MCP
-invalid-params error without calling the upstream provider. Only terminate TLS
-at a trusted reverse proxy in production: clients' provider keys arrive in the
-`Authorization` header on every request.
+In HTTP mode a missing or malformed `Authorization` header on a key-required
+provider route is rejected as an MCP invalid-params error without calling the
+upstream provider (the key-optional routes listed above accept no header). When
+exposing keyless routes to untrusted networks, remember anonymous callers share
+your server's egress IP quota; protect them with a reverse proxy if needed. Only
+terminate TLS at a trusted reverse proxy in production: clients' provider keys
+arrive in the `Authorization` header on every request.
 
 ### Embedded web UI
 
@@ -301,9 +345,10 @@ cargo build --release --locked
 ./target/release/web-search-mcp --help
 ```
 
-Default features are all 13 provider features (`deepseek`, `brave`, `tavily`,
+Default features are all 17 provider features (`deepseek`, `brave`, `tavily`,
 `kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`,
-`searxng`) plus `http`, `stdio` and `web`. To embed the
+`searxng`, `staan`, `marginalia`, `wikipedia`, `ollama`) plus `http`, `stdio`
+and `web`. To embed the
 full web UI (rather than the placeholder page `build.rs` writes when `web/dist`
 has not been built), run `scripts/build-web.sh` (requires `trunk` and the
 `wasm32-unknown-unknown` target) before `cargo build --release`. To build a

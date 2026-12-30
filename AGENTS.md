@@ -120,9 +120,10 @@ Do **not** break these without explicit user instruction:
      if `web/dist/index.html` is missing so non-frontend builds still compile.
 6. **Feature independence of shared code (`src/lib.rs`, `src/tools_common.rs`).**
    - Cargo features:
-     - `default` = all 13 provider features (`deepseek`, `brave`, `tavily`, `kagi`,
+     - `default` = all 17 provider features (`deepseek`, `brave`, `tavily`, `kagi`,
        `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`,
-       `searxng`) plus `http`, `stdio`, `web`.
+       `searxng`, `staan`, `marginalia`, `wikipedia`, `ollama`) plus `http`,
+       `stdio`, `web`.
      - Each provider feature is `<name> = []` (independent, zero new deps).
      - `http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]`
      - `stdio = ["rmcp/transport-io"]`
@@ -162,13 +163,14 @@ src/
 │   ├── mod.rs         # unified types + capability traits + ProviderMeta registry (enabled_providers_meta)
 │   ├── deepseek.rs    # DeepSeek adapter (POST /v1/tools/search and /v1/tools/fetch)
 │   ├── brave.rs       # Brave adapter (GET /res/v1/web/search, validate_request)
-│   └── <name>.rs      # tavily, kagi, firecrawl, exa, bocha, zhipu, serper, youcom, linkup, jina, searxng adapters
+│   └── <name>.rs      # tavily, kagi, firecrawl, exa, bocha, zhipu, serper, youcom, linkup, jina, searxng,
+                       # staan, marginalia, wikipedia, ollama adapters (all pure JSON REST)
 ├── tools_common.rs    # feature-independent resolve_key / into_tool_result / to_structured
 ├── tools.rs           # DeepSeek MCP tools (feature `deepseek`): WebSearchArgs, ImageSearchArgs, WebFetchArgs
 ├── tools_brave.rs     # Brave MCP tools (feature `brave`): BraveSearchArgs
 ├── tools_<name>.rs    # Per-provider MCP tools for the other 11 providers (feature `<name>`)
 ├── server/
-│   ├── http.rs        # router(ctx) and serve(ctx): /<provider> (13 routes), /healthz (+ web router when enabled)
+│   ├── http.rs        # router(ctx) and serve(ctx): /<provider> (17 routes), /healthz (+ web router when enabled)
 │   └── stdio.rs       # stdio serve(ctx, provider, static_key)
 ├── web.rs             # #[cfg(feature = "web")] rust-embed SPA + /api/info router, CSP, /__loader.js extraction
 build.rs               # ensures web/dist/index.html exists (placeholder fallback) for rust-embed
@@ -240,6 +242,20 @@ rate limiters, HTTP pool all live in `AppContext`).
   (`message` preferred over `detail`), truncating unknown raw bodies to 512 chars.
 - Retry-after precedence: `Retry-After` header (seconds) if present, else first
   comma-separated value of `X-RateLimit-Reset` (seconds from now — Brave semantics).
+- Rate-limit retry override (`post_json_headers_policy` / `get_json_headers_policy`
+  with `retry_rate_limit: bool`): default methods pass `true`. Passing `false` marks
+  HTTP 429 and HTTP 503 quota/QPM-limit bodies (`limit` + `exceed`/`quota`/`qpm`)
+  `retryable: Some(false)` so `execute` returns after ONE attempt without sleeping
+  on `Retry-After`. Used for keyless Tavily/Firecrawl and shared-`public`-key
+  Marginalia where retrying exhausted IP quotas just stalls the caller.
+- Keyless & key-optional providers: `searxng` (Bearer token forwarded), `tavily`
+  (keyless header `X-Tavily-Access-Mode: keyless`, sentinel `KEYLESS_KEY` never sent
+  upstream), `firecrawl` (no auth header to `/v2/search` & `/v2/scrape`), `marginalia`
+  (sentinel → literal `API-Key: public`; real key → `API-Key` header), `wikipedia`
+  (never needs or forwards a key; `ProviderMeta.key_env` is `""` — frontend must not
+  synthesize a fake `WIKIPEDIA_API_KEY` for empty `key_env`). Frontend `key_optional`
+  checks `auth_label` for `无需`/`可选`. Keep `ProviderMeta.tools` in sync with live
+  `tools/list` (`tests/multi_provider_http.rs` enforces this).
 
 ## Development workflow & quality gates
 
@@ -256,9 +272,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test --all-features
 
 # Feature matrix checks — provider-only and transport-only combinations MUST compile
-# (all 13 provider features work standalone with http or stdio; tests for new
+# (all 17 provider features work standalone with http or stdio; tests for new
 # providers start with #![cfg(feature = "<name>")])
-for p in deepseek brave tavily kagi firecrawl exa bocha zhipu serper youcom linkup jina searxng; do
+for p in deepseek brave tavily kagi firecrawl exa bocha zhipu serper youcom linkup jina searxng staan marginalia wikipedia ollama; do
   RUSTFLAGS="-D warnings" cargo check --no-default-features --features "$p,http" --lib
   RUSTFLAGS="-D warnings" cargo check --no-default-features --features "$p,stdio" --lib
 done

@@ -131,7 +131,11 @@ pub fn env_prefix(meta: &ProviderMeta) -> String {
 }
 
 pub fn default_key_env(id: &str) -> String {
-    format!("{}_API_KEY", id.to_ascii_uppercase())
+    if id == "wikipedia" {
+        String::new()
+    } else {
+        format!("{}_API_KEY", id.to_ascii_uppercase())
+    }
 }
 
 pub fn default_display_name(id: &str) -> String {
@@ -149,6 +153,10 @@ pub fn default_display_name(id: &str) -> String {
         "linkup" => "Linkup".into(),
         "jina" => "Jina Reader / Search".into(),
         "searxng" => "SearXNG".into(),
+        "staan" => "Staan".into(),
+        "marginalia" => "Marginalia".into(),
+        "wikipedia" => "Wikipedia".into(),
+        "ollama" => "Ollama Web Search".into(),
         other => other.to_string(),
     }
 }
@@ -156,7 +164,9 @@ pub fn default_display_name(id: &str) -> String {
 pub fn default_tools_for_id(id: &str) -> Vec<String> {
     let names: &[&str] = match id {
         "deepseek" => &["web_search", "image_search", "web_fetch"],
-        "tavily" | "kagi" | "firecrawl" | "exa" | "jina" => &["web_search", "web_fetch"],
+        "tavily" | "kagi" | "firecrawl" | "exa" | "jina" | "ollama" => {
+            &["web_search", "web_fetch"]
+        }
         "serper" => &["web_search", "image_search"],
         _ => &["web_search"],
     };
@@ -170,6 +180,9 @@ pub fn default_auth_label(id: &str) -> String {
         "serper" => "X-API-KEY",
         "youcom" => "X-API-Key",
         "searxng" => "可选（无需 Key）",
+        "tavily" | "firecrawl" => "可选（Keyless 或 Bearer Key）",
+        "marginalia" => "可选（public 共享 Key 或个人 API-Key）",
+        "wikipedia" => "无需 Key",
         _ => "Bearer",
     }
     .to_string()
@@ -193,6 +206,10 @@ pub fn builtin_provider_fallback() -> Vec<ProviderMeta> {
         "linkup",
         "jina",
         "searxng",
+        "staan",
+        "marginalia",
+        "wikipedia",
+        "ollama",
     ]
     .into_iter()
     .map(synthesized_provider_meta)
