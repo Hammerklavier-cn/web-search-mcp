@@ -15,6 +15,7 @@ pub mod firecrawl;
 pub mod jina;
 pub mod kagi;
 pub mod linkup;
+pub mod marginalia;
 pub mod searxng;
 pub mod serper;
 pub mod tavily;
@@ -369,6 +370,16 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             key_env: "SEARXNG_API_KEY",
             auth_label: "可选（无需 Key）",
             description: "自托管 SearXNG 元搜索，无需 API Key 也可调用。",
+        },
+        #[cfg(feature = "marginalia")]
+        ProviderMeta {
+            id: "marginalia",
+            display_name: "Marginalia",
+            path: "/marginalia",
+            tools: &["web_search"],
+            key_env: "MARGINALIA_API_KEY",
+            auth_label: "可选（public 共享 Key 或个人 API-Key）",
+            description: "独立小站索引（博客、个人站点、纯 HTML 文档），免 Key 使用共享 public Key；public 结果适用 CC-BY-NC-SA 4.0 非商用许可。",
         },
     ]
 }

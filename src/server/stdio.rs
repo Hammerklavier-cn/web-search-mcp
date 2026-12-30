@@ -254,5 +254,23 @@ pub async fn serve(
                 Err("binary built without the `searxng` feature".into())
             }
         }
+        ProviderKind::Marginalia => {
+            #[cfg(feature = "marginalia")]
+            {
+                use rmcp::ServiceExt;
+
+                use crate::tools_marginalia::MarginaliaTools;
+
+                let tools = MarginaliaTools::new(ctx, key);
+                let service = tools.serve(rmcp::transport::stdio()).await?;
+                service.waiting().await?;
+                Ok(())
+            }
+            #[cfg(not(feature = "marginalia"))]
+            {
+                let _ = (ctx, key);
+                Err("binary built without the `marginalia` feature".into())
+            }
+        }
     }
 }

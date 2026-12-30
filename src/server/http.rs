@@ -338,6 +338,32 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
         mcp = mcp.route_service("/searxng", service);
     }
 
+    #[cfg(feature = "marginalia")]
+    {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService,
+        };
+
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(2 * 1024 * 1024)
+            .with_allowed_hosts(allowed_hosts.clone());
+        let tools_ctx = ctx.clone();
+        let service = StreamableHttpService::new(
+            move || {
+                Ok(crate::tools_marginalia::MarginaliaTools::new(
+                    tools_ctx.clone(),
+                    None,
+                ))
+            },
+            Arc::new(LocalSessionManager::default()),
+            config,
+        );
+        mcp = mcp.route_service("/marginalia", service);
+    }
+
     #[cfg(not(any(
         feature = "deepseek",
         feature = "brave",
@@ -351,7 +377,8 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
         feature = "youcom",
         feature = "linkup",
         feature = "jina",
-        feature = "searxng"
+        feature = "searxng",
+        feature = "marginalia"
     )))]
     let _ = &allowed_hosts;
 

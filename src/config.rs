@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Marginalia,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -281,6 +282,23 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Marginalia API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "MARGINALIA_API_KEY", hide_env_values = true)]
+    pub marginalia_api_key: Option<String>,
+
+    /// Marginalia API base URL (override for tests/proxies).
+    #[arg(
+        long,
+        env = "MARGINALIA_BASE_URL",
+        default_value = "https://api2.marginalia-search.com"
+    )]
+    pub marginalia_base_url: String,
+
+    /// Local per-key Marginalia search QPS guard (default 1 to protect the
+    /// shared public QPM quota).
+    #[arg(long, env = "WSM_MARGINALIA_SEARCH_QPS", default_value_t = 1)]
+    pub marginalia_search_qps: u32,
+
     /// Jina Search base URL (s.jina.ai); JINA_BASE_URL covers r.jina.ai fetch.
     #[arg(
         long,
@@ -403,6 +421,8 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub marginalia_base_url: String,
+    pub marginalia_search_qps: u32,
     pub jina_search_base_url: String,
     pub upstream: UpstreamConfig,
     pub cache: CacheConfig,
@@ -455,6 +475,8 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            marginalia_base_url: cli.marginalia_base_url.trim_end_matches('/').to_string(),
+            marginalia_search_qps: cli.marginalia_search_qps,
             jina_search_base_url: cli.jina_search_base_url.trim_end_matches('/').to_string(),
             upstream: UpstreamConfig {
                 request_timeout: Duration::from_secs(cli.request_timeout_secs),
