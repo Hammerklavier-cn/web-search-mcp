@@ -72,7 +72,9 @@ bytes = "1"
 # gzip / brotli: pure-Rust decompression for compressed search responses (Brave
 # recommends Accept-Encoding: gzip).
 # query: RequestBuilder::query() (query-string parameters, needed by Brave GET).
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json", "brotli", "gzip", "query"] }
+# system-proxy: pure-Rust proxy matcher (HTTP(S)_PROXY/NO_PROXY + Windows/macOS
+# system proxy). Deliberately no `http3` (pulls aws-lc-rs/ring via quinn, banned).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "json", "brotli", "gzip", "query", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
 # ferritls's `simd` feature uses core::simd (portable_simd, normally nightly-only).
 # We keep it enabled for a faster pure-Rust core and build on the stable

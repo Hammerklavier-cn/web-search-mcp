@@ -73,9 +73,13 @@ Do **not** break these without explicit user instruction:
      connection pooling, a single shared `UpstreamClient`, stateless serving,
      and bounded concurrency.
    - Keep `reqwest` feature set explicit (`rustls-no-provider`, `http2`,
-     `charset`, `json`, `brotli`, `gzip`, `query`). Note `system-proxy` is
-     currently **not** enabled (`HTTP_PROXY`/`HTTPS_PROXY` ignored by reqwest);
-     tests never rely on env proxy settings for upstream requests.
+     `charset`, `json`, `brotli`, `gzip`, `query`, `system-proxy`). `system-proxy`
+     IS enabled: `UpstreamClient` honors `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/
+     `NO_PROXY` env vars and Windows/macOS OS system proxy settings. Do **not**
+     add `http3` — reqwest 0.13's `http3` hard-requires its `rustls` feature
+     (`aws-lc-rs`) plus `quinn` (`ring`/`aws-lc-sys` via cmake), breaking
+     `deny.toml` bans and pure-Rust/musl builds. Loopback wiremock tests remain
+     local even when proxy env vars are set.
    - `web` feature uses only `tower-http`'s pure-Rust `compression-gzip` and
      `compression-br` (plus `rust-embed`) — **no `zstd`**.
    - `web/` is a **standalone crate** (its own `Cargo.toml`/`Cargo.lock`, **not**

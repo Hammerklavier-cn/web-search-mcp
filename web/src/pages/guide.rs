@@ -185,7 +185,7 @@ pub fn Guide() -> impl IntoView {
                                     <li>"API Key 只存在内存中，用完由 zeroize 清零；不持久化、不进环境配置文件、不写日志。"</li>
                                     <li><code>"ApiKey"</code>" 的 Debug / Display 均为脱敏输出，缓存与限流桶也只拿 SHA-256 指纹。"</li>
                                     <li>"所有 tracing 日志写到 stderr（由 "<code>"RUST_LOG"</code>" 控制，默认 "<code>"info"</code>"），stdout 留给 stdio 的 JSON-RPC 帧。"</li>
-                                    <li>"出站未启用系统代理检测，"<code>"HTTP_PROXY"</code>" 等环境变量默认不会被自动使用。"</li>
+                                    <li>"出站支持系统代理（system-proxy）：优先读 "<code>"HTTP_PROXY"</code>" / "<code>"HTTPS_PROXY"</code>" / "<code>"NO_PROXY"</code>"，未设置时用操作系统代理。"</li>
                                 </ul>
                             </article>
                         </div>

@@ -155,13 +155,32 @@ When compiled with the `web` feature (part of the default feature set; implies
   keeping MCP endpoints and `/healthz` working. If compiled without the `web`
   feature, no web UI is served (and `--web` is hidden and defaults to `false`).
 
-## Outbound HTTP proxy note
+## Outbound HTTP proxy (system proxy enabled)
 
-`reqwest` is compiled with `default-features = false` and **without** its
-`system-proxy` feature. Consequently `HTTP_PROXY` / `HTTPS_PROXY` environment
-variables are **not** honored by upstream requests in the current build. In
-networks that require a forward proxy, either place a transparent proxy in front
-or enable reqwest's `system-proxy` feature in `Cargo.toml` (and rebuild).
+`reqwest` is compiled with `default-features = false` and **with** `system-proxy`.
+`UpstreamClient` uses `reqwest::Client::builder()`'s default proxy behavior, so
+upstream search/fetch requests go through a forward proxy automatically when one
+is configured — no extra flags or code changes are needed:
+
+1. **Environment variables first** (case-insensitive): `HTTP_PROXY` / `http_proxy`,
+   `HTTPS_PROXY` / `https_proxy`, `ALL_PROXY` / `all_proxy` (fallback for all
+   schemes), bypassed by `NO_PROXY` / `no_proxy` (comma-separated hosts, domain
+   suffixes, CIDRs or `*`). Use an HTTP proxy URL such as
+   `http://127.0.0.1:10808`. SOCKS proxy URLs (`socks5://...`) are **not** supported
+   unless reqwest's `socks` feature is also enabled (it is off by default).
+2. **OS system proxy settings** (only fill fields not set by env vars): on Windows
+   from the current user's registry `Internet Settings` (`ProxyServer`,
+   `ProxyOverride` when `ProxyEnable=1`); on macOS from system network proxy
+   settings. On Linux no OS-specific proxy backend is used beyond env vars.
+
+Example (systemd EnvironmentFile or shell): set `HTTPS_PROXY=http://127.0.0.1:10808`
+and `HTTP_PROXY=http://127.0.0.1:10808` before starting the service, optionally with
+`NO_PROXY=localhost,127.0.0.1`. Loopback test targets (`127.0.0.1`) continue to work
+with local wiremock test servers.
+
+Note: `http3` is intentionally **not** enabled (`http3` in reqwest 0.13 forces
+`aws-lc-rs`/`ring` via `quinn`, which `deny.toml` bans, and QUIC does not traverse
+plain HTTP `CONNECT` proxies).
 
 ## Logging and observability
 
