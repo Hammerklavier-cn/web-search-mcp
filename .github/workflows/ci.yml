@@ -162,6 +162,27 @@ jobs:
           run_deb_script postrm purge
           test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
 
+          # Upgrade from legacy DEB that shipped /etc/default/web-search-mcp as a
+          # regular (non-conffile) payload file: dpkg would delete it during unpack
+          # because it is absent from the new payload. preinst moves it aside,
+          # postinst restores it; postrm restores it on abort.
+          run_deb_script postinst configure ""
+          sed -i 's/^WSM_LISTEN=.*/WSM_LISTEN=127.0.0.1:19093/' \
+            "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script preinst upgrade 0.1.0-1
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+          run_deb_script postinst configure 0.1.0-1
+          grep -qx 'WSM_LISTEN=127.0.0.1:19093' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+
+          # Aborted upgrade restores the moved-aside configuration too
+          run_deb_script preinst upgrade 0.1.0-1
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script postrm abort-upgrade
+          grep -qx 'WSM_LISTEN=127.0.0.1:19093' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+
           # RPM
           scripts/build-rpm.sh --binary "$WORK/web-search-mcp" -o "$WORK/rpm"
           RPMF=$(ls "$WORK/rpm"/web-search-mcp-*-*.x86_64.rpm)

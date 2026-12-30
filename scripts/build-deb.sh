@@ -87,7 +87,10 @@ Notes:
     in /usr/share/$PACKAGE_NAME/$PACKAGE_NAME.env and postinst copies it to
     /etc/default only when the file does not already exist. Administrator
     edits are therefore never overwritten or subject to conffile prompts.
-    Local unit tweaks belong in systemd drop-ins (systemctl edit $PACKAGE_NAME).
+    When upgrading from an older package that shipped /etc/default/$PACKAGE_NAME
+    as a regular payload file, preinst moves it aside before unpack removes it
+    and postinst restores it afterwards. Local unit tweaks belong in systemd
+    drop-ins (systemctl edit $PACKAGE_NAME).
   - HTTP mode is multi-tenant: clients pass API keys per request via
     "Authorization: Bearer <key>". No API key is stored in
     /etc/default/$PACKAGE_NAME.
@@ -578,6 +581,29 @@ chmod 0644 -- "$PKG_DIR/DEBIAN/control"
 # Maintainer scripts: POSIX sh, deb-systemd-helper/deb-systemd-invoke based.
 # Service failures are tolerated so package configuration/removal never breaks
 # because systemd is absent (chroot/container) or the port is already in use.
+cat > "$PKG_DIR/DEBIAN/preinst" <<'EOF'
+#!/bin/sh
+set -e
+
+# Upgrade compatibility: packages before the postinst-managed env change shipped
+# /etc/default/web-search-mcp as a regular (non-conffile) payload file. dpkg removes
+# old regular files missing from the new package during unpack, before postinst
+# runs, so it would be replaced by a fresh default. Move it aside here and let
+# postinst restore it; abort cleanup in postrm puts it back if unpacking fails.
+if [ "${1:-}" = "upgrade" ]; then
+    ROOT="${DPKG_ROOT:-}"
+    ENV_FILE="$ROOT/etc/default/web-search-mcp"
+    KEEP="$ENV_FILE.dpkg-preserve"
+    if { [ -e "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; } &&
+       { [ ! -e "$KEEP" ] && [ ! -L "$KEEP" ]; }; then
+        mv "$ENV_FILE" "$KEEP"
+    fi
+fi
+
+exit 0
+EOF
+chmod 0755 -- "$PKG_DIR/DEBIAN/preinst"
+
 cat > "$PKG_DIR/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
@@ -585,14 +611,17 @@ set -e
 UNIT=web-search-mcp.service
 
 if [ "${1:-}" = "configure" ]; then
-    # Install default environment settings only when absent. The file is not
-    # a dpkg conffile, so upgrades and --force-confnew never overwrite local
-    # settings and dpkg never prompts about conffiles. DPKG_ROOT is honored
-    # for staged/offline installs (empty during normal installs).
+    # Restore an environment file moved aside by preinst on upgrade, or install
+    # default environment settings only when absent. The file is not a dpkg
+    # conffile, so upgrades and --force-confnew never overwrite local settings
+    # and dpkg never prompts about conffiles. DPKG_ROOT is honored for staged or
+    # offline installs (empty during normal installs).
     ROOT="${DPKG_ROOT:-}"
     ENV_FILE="$ROOT/etc/default/web-search-mcp"
     ENV_TEMPLATE="$ROOT/usr/share/web-search-mcp/web-search-mcp.env"
-    if [ ! -e "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && [ -f "$ENV_TEMPLATE" ]; then
+    if [ -e "$ENV_FILE.dpkg-preserve" ] || [ -L "$ENV_FILE.dpkg-preserve" ]; then
+        mv -f "$ENV_FILE.dpkg-preserve" "$ENV_FILE"
+    elif [ ! -e "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && [ -f "$ENV_TEMPLATE" ]; then
         mkdir -p "$ROOT/etc/default"
         install -m 0644 "$ENV_TEMPLATE" "$ENV_FILE"
     fi
@@ -654,11 +683,23 @@ set -e
 
 UNIT=web-search-mcp.service
 
+# Restore the pre-upgrade env backup if configuration/upgrade is aborted.
+case "${1:-}" in
+    abort-install|abort-upgrade)
+        ROOT="${DPKG_ROOT:-}"
+        KEEP="$ROOT/etc/default/web-search-mcp.dpkg-preserve"
+        if [ -e "$KEEP" ] || [ -L "$KEEP" ]; then
+            mv -f "$KEEP" "$ROOT/etc/default/web-search-mcp"
+        fi
+        ;;
+esac
+
 # Drop enablement state and local config on purge so a later reinstall is clean.
 # Keep /etc/default/web-search-mcp on plain remove (Debian policy 10.7.3).
 case "${1:-}" in
     purge)
-        rm -f "${DPKG_ROOT:-}/etc/default/web-search-mcp"
+        rm -f "${DPKG_ROOT:-}/etc/default/web-search-mcp" \
+              "${DPKG_ROOT:-}/etc/default/web-search-mcp.dpkg-preserve"
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper purge "$UNIT" >/dev/null 2>&1 || true
             deb-systemd-helper unmask "$UNIT" >/dev/null 2>&1 || true
