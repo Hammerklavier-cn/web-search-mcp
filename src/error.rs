@@ -112,9 +112,21 @@ impl Error {
             (msg, code)
         }
 
+        fn message_translations(
+            obj: &serde_json::Map<String, serde_json::Value>,
+        ) -> Option<String> {
+            let map = obj.get("messageTranslations")?.as_object()?;
+            if let Some(en) = map.get("en").and_then(as_string) {
+                return Some(en);
+            }
+            map.values().find_map(as_string)
+        }
+
         let val = serde_json::from_slice::<serde_json::Value>(body).ok();
         let mut message = None;
         let mut code = None;
+        let mut string_error = None;
+        let mut message_from_translations = false;
         if let Some(obj) = val.as_ref().and_then(|v| v.as_object()) {
             if let Some(err) = obj.get("error").or_else(|| obj.get("errors")) {
                 if let Some(inner) = err.as_object() {
@@ -133,6 +145,7 @@ impl Error {
                         }
                     }
                 } else if let Some(s) = as_string(err) {
+                    string_error = Some(s.clone());
                     message = Some(s);
                 }
             }
@@ -147,8 +160,28 @@ impl Error {
                             .and_then(as_string)
                     });
             }
+            // MediaWiki error envelope: `"error": "parameter-validation-failed"`
+            // is a machine code; the human message lives in `messageTranslations`
+            // (`{"en": "..."}`). Use it when no explicit message/detail was found
+            // (or when the only message was the string `error` code).
+            if (message.is_none() || string_error.is_some())
+                && let Some(translated) = message_translations(obj)
+            {
+                message = Some(translated);
+                message_from_translations = true;
+            }
             if code.is_none() {
                 code = obj.get("code").and_then(as_string);
+            }
+            if code.is_none() {
+                code = obj.get("errorKey").and_then(as_string).or_else(|| {
+                    obj.get("error")
+                        .and_then(|e| e.get("errorKey"))
+                        .and_then(as_string)
+                });
+            }
+            if code.is_none() && message_from_translations {
+                code = string_error;
             }
         }
         let (message, code) = match message {
@@ -283,6 +316,42 @@ mod tests {
         assert_eq!(
             Error::from_upstream(401, None, code_only).to_string(),
             "upstream HTTP 401: HTTP 401"
+        );
+    }
+
+    #[test]
+    fn parses_mediawiki_message_translations_and_is_not_retryable() {
+        let body = br#"{"error":"parameter-validation-failed","name":"limit","value":"101","failureCode":"outofrange","errorKey":"outofrange","messageTranslations":{"en":"The value \"101\" for parameter \"limit\" must be between 1 and 100."},"httpCode":400,"httpReason":"Bad Request"}"#;
+        let err = Error::from_upstream(400, None, body);
+        assert!(!err.is_retryable(), "400 must not be retried");
+        match &err {
+            Error::Upstream {
+                status,
+                code,
+                message,
+                ..
+            } => {
+                assert_eq!(*status, 400);
+                assert!(message.contains("The value"), "{message}");
+                assert_ne!(message, "parameter-validation-failed");
+                assert_eq!(code.as_deref(), Some("outofrange"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // Explicit message/detail still wins over messageTranslations.
+        let explicit =
+            br#"{"error":{"message":"explicit error"},"messageTranslations":{"en":"translated"}}"#;
+        assert_eq!(
+            Error::from_upstream(400, None, explicit).to_string(),
+            "upstream HTTP 400: explicit error"
+        );
+
+        // Without `en`, fall back to the first string translation value.
+        let other_lang = r#"{"error":"bad","messageTranslations":{"zh":"中文错误"}}"#;
+        assert_eq!(
+            Error::from_upstream(400, None, other_lang.as_bytes()).to_string(),
+            "upstream HTTP 400: 中文错误"
         );
     }
 

@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     ProviderKind::Staan => cli.staan_api_key.map(ApiKey::new),
                     ProviderKind::Marginalia => cli.marginalia_api_key.map(ApiKey::new),
                     ProviderKind::Ollama => cli.ollama_api_key.map(ApiKey::new),
+                    ProviderKind::Wikipedia => None,
                 };
                 web_search_mcp::server::stdio::serve(ctx, cli.provider, key).await?;
             }
