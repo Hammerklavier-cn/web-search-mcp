@@ -26,6 +26,9 @@ Key characteristics:
 - **Pure-Rust TLS**: `rustls` with the
   [ferritls](https://crates.io/crates/ferritls-rustls) CryptoProvider and embedded
   `webpki-roots` CA certificates; OpenSSL, native-tls, ring and aws-lc are banned.
+- **Embedded web UI**: default builds include a Material Design Web UI compiled
+  into the binary and served at `/` in HTTP mode — no external web server, Node
+  runtime, or runtime static files needed. Disable with `--no-web`.
 
 Deeper reference material:
 
@@ -182,6 +185,20 @@ invalid-params error without calling the upstream provider. Only terminate TLS
 at a trusted reverse proxy in production: clients' provider keys arrive in the
 `Authorization` header on every request.
 
+### Embedded web UI
+
+In HTTP mode with default features (`web` feature), the binary serves a Material
+Design Web UI at `/` directly from embedded assets: overview (`/`), quick-start
+guide (`/guide`), package download selector (`/download`), online MCP playground
+(`/playground`), documentation (`/docs`), and instance status (`/status`), plus
+non-sensitive JSON metadata at `GET /api/info`. MCP endpoints (`/deepseek`,
+`/brave`) and `/healthz` behave exactly as before.
+
+Disable it at runtime with `--no-web` or `WSM_WEB_ENABLED=false` (`--web=false`).
+To work on the frontend, run `scripts/build-web.sh` (Trunk + `wasm32-unknown-unknown`
+target) to rebuild `web/dist`, then rebuild the Rust binary so the new assets are
+embedded.
+
 ### Configuring MCP clients
 
 For a Streamable HTTP client (keys travel with each request):
@@ -264,8 +281,11 @@ cargo build --release --locked
 ./target/release/web-search-mcp --help
 ```
 
-Default features are `deepseek`, `brave`, `http` and `stdio`. To build a smaller
-feature subset, e.g. only Brave over HTTP:
+Default features are `deepseek`, `brave`, `http`, `stdio` and `web`. To embed the
+full web UI (rather than the placeholder page `build.rs` writes when `web/dist`
+has not been built), run `scripts/build-web.sh` (requires `trunk` and the
+`wasm32-unknown-unknown` target) before `cargo build --release`. To build a
+smaller feature subset without the web UI, e.g. only Brave over HTTP:
 
 ```bash
 cargo build --release --no-default-features --features "brave,http"

@@ -18,6 +18,9 @@
 #   - HTTP mode is multi-tenant: API keys are supplied per request by the client
 #     via `Authorization: Bearer <key>`. No API keys are baked into the image.
 #     Routes: POST /deepseek, POST /brave, GET /healthz (used by HEALTHCHECK).
+#   - The embedded Web UI (built from web/ with Trunk and compiled into the
+#     binary) is served at GET / alongside /api/info and static SPA assets.
+#     Pass `--no-web` (or -e WSM_WEB_ENABLED=false) to disable it at runtime.
 #   - If you expose the MCP endpoint under a non-loopback hostname, set
 #     WSM_ALLOWED_HOSTS (comma-separated) for the Host-header allowlist.
 #   - Note: reqwest is built without system-proxy support, so HTTP(S)_PROXY
@@ -25,14 +28,39 @@
 #
 # Example (HTTP):
 #   docker run --rm -p 8080:8080 web-search-mcp:0.1.0
+#   # open http://localhost:8080/ for the embedded Web UI
 #
 # Example (stdio; provider key comes from the environment, pass -i for stdin):
 #   docker run --rm -i -e DEEPSEEK_API_KEY \
 #     web-search-mcp:0.1.0 --transport stdio --provider deepseek
 #
 # Release binary is built with the committed Cargo.lock and default features
-# (deepseek, brave, http, stdio). `scripts/build-docker.sh` is the supported
+# (deepseek, brave, http, stdio, web). `scripts/build-docker.sh` is the supported
 # wrapper; `tests/` is not needed to build the release binary.
+
+# ---------- Web UI builder (Leptos CSR -> web/dist) ----------
+FROM rust:1-bookworm AS web-builder
+
+ENV RUSTC_BOOTSTRAP=1
+RUN rustup target add wasm32-unknown-unknown
+
+# Install prebuilt musl Trunk binary (avoids a slow source build of Trunk).
+ARG TRUNK_VERSION=0.22.3
+RUN curl -fSL --retry 3 \
+      "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-musl.tar.gz" \
+      -o /tmp/trunk.tar.gz \
+    && tar -xzf /tmp/trunk.tar.gz -C /usr/local/bin trunk \
+    && chmod 0755 /usr/local/bin/trunk \
+    && rm -f /tmp/trunk.tar.gz \
+    && trunk --version
+
+WORKDIR /build/web
+COPY web/Cargo.toml web/Cargo.lock web/Trunk.toml web/index.html ./
+COPY web/src ./src
+COPY web/styles ./styles
+COPY web/favicon.svg ./favicon.svg
+
+RUN trunk build --release --locked
 
 # ---------- Builder ----------
 FROM rust:1-bookworm AS builder
@@ -42,9 +70,10 @@ FROM rust:1-bookworm AS builder
 ENV RUSTC_BOOTSTRAP=1
 WORKDIR /build
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY .cargo ./.cargo
 COPY src ./src
+COPY --from=web-builder /build/web/dist ./web/dist
 
 RUN cargo build --release --locked
 

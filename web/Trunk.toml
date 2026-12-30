@@ -1,0 +1,28 @@
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 3000
+open = false
+
+# Dev-time proxy: `trunk serve` forwards API and MCP calls to a locally running
+# `web-search-mcp --listen 127.0.0.1:8080` instance so the browser stays same-origin.
+[[proxy]]
+rewrite = "/api/"
+backend = "http://127.0.0.1:8080/api/"
+
+[[proxy]]
+rewrite = "/deepseek"
+backend = "http://127.0.0.1:8080/deepseek"
+
+[[proxy]]
+rewrite = "/brave"
+backend = "http://127.0.0.1:8080/brave"
+
+[[proxy]]
+rewrite = "/healthz"
+backend = "http://127.0.0.1:8080/healthz"

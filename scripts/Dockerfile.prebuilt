@@ -15,6 +15,10 @@
 # curl healthcheck, non-root UID/GID 10001, HTTP on 0.0.0.0:8080). The binaries
 # are fully static musl executables with embedded webpki-roots CA certificates,
 # so they run on any runtime base without glibc version coupling.
+#
+# The prebuilt release binaries already embed the Leptos Web UI (`web/dist` was
+# built by CI's `build-web` job before cross-compilation), so no web build stage
+# is needed here. Web UI is served at GET / (disable with `--no-web`).
 
 FROM debian:bookworm-slim
 

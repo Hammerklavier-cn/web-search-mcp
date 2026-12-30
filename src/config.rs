@@ -117,6 +117,32 @@ pub struct Cli {
         value_delimiter = ','
     )]
     pub allowed_hosts: Vec<String>,
+
+    /// Serve the embedded web UI alongside the HTTP API (compiled in with feature `web`).
+    #[cfg(feature = "web")]
+    #[arg(
+        long = "web",
+        env = "WSM_WEB_ENABLED",
+        default_value_t = true,
+        num_args = 0..=1,
+        default_missing_value = "true",
+        value_name = "BOOL"
+    )]
+    pub web: bool,
+
+    /// Serve the embedded web UI when built with `--features web`.
+    #[cfg(not(feature = "web"))]
+    #[arg(
+        long = "web",
+        env = "WSM_WEB_ENABLED",
+        default_value_t = false,
+        hide = true
+    )]
+    pub web: bool,
+
+    /// Disable serving the embedded web UI (overrides --web and WSM_WEB_ENABLED).
+    #[arg(long = "no-web", action = clap::ArgAction::SetTrue)]
+    pub no_web: bool,
 }
 
 /// Resolved, shareable application configuration.
@@ -133,6 +159,8 @@ pub struct AppConfig {
     pub max_concurrency: usize,
     /// Extra allowed Host values (loopback is always allowed by the server).
     pub allowed_hosts: Vec<String>,
+    /// Serve the embedded web UI when running in HTTP mode (requires cargo feature `web`).
+    pub web_enabled: bool,
 }
 
 impl AppConfig {
@@ -156,6 +184,7 @@ impl AppConfig {
             brave_search_qps: cli.brave_search_qps,
             max_concurrency: cli.max_concurrency,
             allowed_hosts: cli.allowed_hosts.clone(),
+            web_enabled: cli.web && !cli.no_web,
         }
     }
 }

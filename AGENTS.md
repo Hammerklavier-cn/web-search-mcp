@@ -20,7 +20,13 @@ For user-facing usage see [README.md](README.md) and [docs/](docs/):
 - Stack: `rmcp` 3.17 (official MCP Rust SDK), `tokio` 1, `axum` 0.8, `reqwest` 0.13
   (rustls), `moka` 0.12 (async cache), `schemars` 1 + `serde` + `serde_json`
   (`raw_value`), `thiserror` 2, `clap` 4 (`derive`, `env`), `zeroize`, `sha2`,
-  `tower` / `tower-http`, `tracing` + `tracing-subscriber`.
+  `tower` / `tower-http`, `tracing` + `tracing-subscriber`, `rust-embed` 8 +
+  `tower-http` (`compression-gzip`/`compression-br`) for the embedded web UI.
+- Embedded web UI (`web/`): **Leptos 0.8 CSR (WASM)** SPA with `leptos_router` and
+  Material Design Web styling, built by **Trunk** (`scripts/build-web.sh`) into
+  `web/dist` and embedded into the server binary via `src/web.rs` (`rust-embed`).
+  Served in HTTP mode at `/` alongside `/api/info` when the `web` feature and
+  `AppConfig::web_enabled` are on (both default on).
 
 ## Non-negotiable technical invariants
 
@@ -70,6 +76,14 @@ Do **not** break these without explicit user instruction:
      `charset`, `json`, `brotli`, `gzip`, `query`). Note `system-proxy` is
      currently **not** enabled (`HTTP_PROXY`/`HTTPS_PROXY` ignored by reqwest);
      tests never rely on env proxy settings for upstream requests.
+   - `web` feature uses only `tower-http`'s pure-Rust `compression-gzip` and
+     `compression-br` (plus `rust-embed`) — **no `zstd`**.
+   - `web/` is a **standalone crate** (its own `Cargo.toml`/`Cargo.lock`, **not**
+     a member of the root workspace) doing pure CSR (no SSR, no Leptos
+     `#[server]` functions). On `wasm32-unknown-unknown` its `reqwest`
+     (`default-features = false`, `json`) uses browser `fetch`, introducing
+     **no Rust TLS backend**. Consequently root `cargo-deny` and root
+     `cargo clippy --all-targets` never compile the frontend.
 4. **Credential security (`src/credentials.rs`, `src/tools_common.rs`).**
    - `ApiKey` derives `Zeroize` + `ZeroizeOnDrop`; `Debug` and `Display` are
      `[REDACTED]`. Never call `secret()` for anything except constructing the
@@ -84,14 +98,33 @@ Do **not** break these without explicit user instruction:
    - Both MCP routes use `.with_allowed_hosts(allowed_hosts)` where
      `allowed_hosts` = `["localhost", "127.0.0.1", "::1"]` + `cfg.allowed_hosts`.
    - `GET /healthz` is a plain axum route (`200 "ok"`), outside rmcp Host checks.
-   - Global layers: `ConcurrencyLimitLayer::new(cfg.max_concurrency)` and
-     `TraceLayer::new_for_http()`. Graceful shutdown on `ctrl_c` (`SIGINT`).
+   - `ConcurrencyLimitLayer::new(cfg.max_concurrency)` applies to **MCP routes
+     only** (never consumes permits on page/asset loads); `TraceLayer::new_for_http()`
+     is global. Graceful shutdown on `ctrl_c` (`SIGINT`).
+   - With cargo feature `web` **and** `cfg.web_enabled` (runtime `--web` /
+     `WSM_WEB_ENABLED`, `--no-web` overrides; default on), `router(ctx)` merges
+     `src/web.rs`'s web router. It serves `/` and the explicit SPA routes
+     (`/guide`, `/download`, `/playground`, `/docs`, `/status`), `GET /api/info`
+     (non-sensitive metadata only), `/__loader.js`, and explicit per-file
+     embedded static routes — **every other unmatched path returns 404**, so it
+     never shadows MCP routes and API typos like `/deepsekk` never get 200 HTML.
+   - Strict CSP on HTML: `script-src 'self' 'wasm-unsafe-eval'` (no script
+     `'unsafe-inline'`). Trunk's inline `<script type="module">` loader is
+     extracted once into `/__loader.js` and referenced via an external
+     `<script type="module" src="/__loader.js">` tag. `CompressionLayer` (gzip/br)
+     sits on the web router only. `build.rs` writes a placeholder `index.html`
+     if `web/dist/index.html` is missing so non-frontend builds still compile.
 6. **Feature independence of shared code (`src/lib.rs`, `src/tools_common.rs`).**
    - Cargo features:
-     - `default = ["deepseek", "brave", "http", "stdio"]`
+     - `default = ["deepseek", "brave", "http", "stdio", "web"]`
      - `deepseek = []`, `brave = []`
      - `http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]`
      - `stdio = ["rmcp/transport-io"]`
+     - `web = ["http", "dep:rust-embed", "tower-http/compression-gzip", "tower-http/compression-br"]`
+   - `src/web.rs` is `#[cfg(feature = "web")]`. Builds without `web`
+     (`cargo check --no-default-features --features brave,http`) still compile and
+     serve **no** web UI (runtime `web_enabled` defaults to `false` there; runtime
+     `--no-web` disables it even in `web` builds).
    - `src/tools.rs` is `#[cfg(feature = "deepseek")]`; `src/tools_brave.rs` is
      `#[cfg(feature = "brave")]`. Shared handler helpers (`resolve_key`,
      `into_tool_result`, `to_structured`) live in feature-independent
@@ -126,21 +159,35 @@ src/
 ├── tools.rs           # DeepSeek MCP tools (feature `deepseek`): WebSearchArgs, ImageSearchArgs, WebFetchArgs
 ├── tools_brave.rs     # Brave MCP tools (feature `brave`): BraveSearchArgs
 ├── server/
-│   ├── http.rs        # router(ctx) and serve(ctx): /deepseek, /brave, /healthz
+│   ├── http.rs        # router(ctx) and serve(ctx): /deepseek, /brave, /healthz (+ web router when enabled)
 │   └── stdio.rs       # stdio serve(ctx, provider, static_key)
+├── web.rs             # #[cfg(feature = "web")] rust-embed SPA + /api/info router, CSP, /__loader.js extraction
+build.rs               # ensures web/dist/index.html exists (placeholder fallback) for rust-embed
+web/                   # standalone Leptos 0.8 CSR crate (NOT in root workspace; built by Trunk -> web/dist/)
+├── Cargo.toml / Trunk.toml  # CSR deps (reqwest default-features=false -> browser fetch), Trunk config
+├── index.html / styles/     # Trunk entry HTML and CSS (copied to dist/styles/)
+└── src/
+    ├── main.rs          # mount_to_body shell + leptos_router routes + header/theme/footer
+    ├── api.rs           # /api/info fetch + shared fetch helpers
+    ├── mcp.rs           # browser-side Streamable HTTP MCP client for /playground
+    ├── components.rs, icons.rs  # shared Material Design UI components and SVG icons
+    └── pages/           # home.rs (overview /), guide.rs (/guide), download.rs (package selector /download),
+                         # playground.rs (online MCP console /playground), docs.rs (/docs), status.rs (/status)
 tests/
 ├── common/mod.rs      # shared test harness (ctx builder with wiremock base URLs, spawn_http_server, mcp_client)
 ├── *_search.rs / deepseek_fetch.rs / deepseek_image.rs   # provider unit/integration tests against wiremock
 ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
 ├── e2e_http.rs, e2e_brave.rs, e2e_stdio.rs               # real MCP client (rmcp) end-to-end tests
+├── web_ui.rs          # web UI routes/CSP/assets/404s, /api/info, --no-web, CLI parsing (works w/ real or placeholder dist)
 └── tls_smoke.rs       # #[ignore]d live network smoke test (requires internet access)
-scripts/               # build-docker.sh, Dockerfile, Dockerfile.prebuilt, build-rpm.sh,
-                       # build-deb.sh, build-tar-xz.sh, build-windows-tar-xz.sh
+scripts/               # build-web.sh (Trunk), build-docker.sh, Dockerfile (web-builder stage), Dockerfile.prebuilt,
+                       # build-rpm.sh, build-deb.sh, build-tar-xz.sh, build-windows-tar-xz.sh
 packaging/             # canonical systemd templates: web-search-mcp.service + web-search-mcp.env
 .cargo/config.toml     # sets RUSTC_BOOTSTRAP = "1"
 deny.toml              # cargo-deny bans/licenses/advisories/sources policy
 .github/workflows/ci.yml  # jobs: fmt, check, clippy, test (ubuntu+windows), packaging smoke
-                       # (linux + windows), deny, and release-* jobs (tag v* / workflow_dispatch)
+                       # (linux + windows), build-web (Trunk -> web-dist artifact), deny,
+                       # and release-* jobs (tag v* / workflow_dispatch; release downloads web-dist)
 ```
 
 ### Tool handler pattern (follow for new tools/providers)
@@ -223,6 +270,12 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   Release profile uses `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`.
 - **`cargo deny` advisory fetch** requires reaching `github.com` (see network notes
   below for offline environments).
+- **Web UI assets before release builds**: run `scripts/build-web.sh` (needs
+  `trunk` and `rustup target add wasm32-unknown-unknown`) before `cargo build
+  --release` when you want the real web UI embedded. Plain `cargo test` /
+  `cargo check` without a prior frontend build embed the placeholder `index.html`
+  written by `build.rs`; `tests/web_ui.rs` passes with either real or placeholder
+  `web/dist`.
 - **Ignored tests**: `tests/tls_smoke.rs` makes a real outbound TLS connection and is
   `#[ignore]`d by default (so offline/CI runs are deterministic). Only run
   `cargo test --test tls_smoke -- --ignored` when internet access to the real
@@ -304,7 +357,10 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   POSIX `od`; same exit-code (`0/1/2`) and reproducible GNU tar conventions.
 - `scripts/Dockerfile.prebuilt` packages prebuilt static musl binaries from
   `linux/${TARGETARCH}/web-search-mcp` in its build context (runtime stage matches
-  `scripts/Dockerfile`). Local `scripts/Dockerfile` source builds are unchanged.
+  `scripts/Dockerfile`); the CI binaries already embed `web/dist`. Local
+  `scripts/Dockerfile` source builds use a `web-builder` stage (prebuilt Trunk
+  binary + `trunk build --release --locked`) and copy `web/dist` plus `build.rs`
+  into the Rust builder stage so the image also embeds the web UI.
 - CI has a `packaging smoke (linux)` job (`ubuntu-latest`) that runs real `dpkg-deb`,
   `rpmbuild` and `tar` builds using `/usr/bin/true` copied as an ELF fixture (no
   Rust compile) and `systemd-analyze verify --root=...` with stub target files on

@@ -27,3 +27,6 @@ pub mod tools_brave;
 
 #[cfg(any(feature = "http", feature = "stdio"))]
 pub mod server;
+
+#[cfg(feature = "web")]
+pub mod web;

@@ -1,25 +1,20 @@
-//! Stateless Streamable HTTP transport.
+//! Stateless Streamable HTTP transport (+ optional embedded web UI).
 //!
 //! Routes (provider selected by PATH, key by `Authorization: Bearer` header):
 //! - `POST /deepseek` — DeepSeek MCP endpoint (feature `deepseek`)
+//! - `POST /brave`    — Brave MCP endpoint (feature `brave`)
 //! - `GET /healthz`   — liveness probe
+//! - `GET /` + static/SPA routes + `GET /api/info` — embedded web UI
+//!   (cargo feature `web` and runtime `--web`/`WSM_WEB_ENABLED`, default on).
 //!
-//! Implementation contract (M1 server task):
+//! Implementation contract:
 //! - `StreamableHttpServerConfig::default()`
 //!   `.with_legacy_session_mode(false)`  — stateless for ALL protocol versions
 //!   `.with_json_response(true)`         — plain JSON replies for simple tools
 //!   `.with_max_request_body_bytes(48 * 1024 * 1024)` — image search base64
 //!   `.with_allowed_hosts(loopback + cfg.allowed_hosts)` — DNS-rebinding guard
-//! - Service factory: `|| Ok(DeepSeekTools::new(ctx.clone(), None))` with the
-//!   `Arc<AppContext>` captured (factory runs per request; state lives in ctx).
-//! - Session manager: `Arc::new(LocalSessionManager::default())` (unused in
-//!   stateless mode but required by the constructor).
-//! - Mount with `axum::Router::new().route_service("/deepseek", service)`;
-//!   add `/healthz` returning 200 "ok".
-//! - Backpressure: `tower::limit::ConcurrencyLimitLayer::new(cfg.max_concurrency)`;
-//!   observability: `tower_http::trace::TraceLayer::new_for_http()`.
-//! - `serve`: bind `cfg.listen`, `axum::serve(...).with_graceful_shutdown(...)`
-//!   on ctrl-c (and SIGTERM on unix).
+//! - `ConcurrencyLimitLayer` applies to MCP routes only, so loading web pages or
+//!   static WASM assets never consumes MCP request concurrency permits.
 
 use std::sync::Arc;
 
@@ -35,7 +30,7 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
         .chain(cfg.allowed_hosts.iter().cloned())
         .collect();
 
-    let mut app = axum::Router::new().route("/healthz", axum::routing::get(|| async { "ok" }));
+    let mut mcp = axum::Router::new();
 
     // Provider selected by URL path (`/deepseek`, `/brave`). Each route gets its
     // own stateless StreamableHttpService and tool set; all share AppContext.
@@ -58,7 +53,7 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
             Arc::new(LocalSessionManager::default()),
             config,
         );
-        app = app.route_service("/deepseek", service);
+        mcp = mcp.route_service("/deepseek", service);
     }
 
     #[cfg(feature = "brave")]
@@ -79,16 +74,27 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
             Arc::new(LocalSessionManager::default()),
             config,
         );
-        app = app.route_service("/brave", service);
+        mcp = mcp.route_service("/brave", service);
     }
 
     #[cfg(not(feature = "deepseek"))]
     let _ = &allowed_hosts;
 
-    app.layer(tower::limit::ConcurrencyLimitLayer::new(
+    let mcp = mcp.layer(tower::limit::ConcurrencyLimitLayer::new(
         cfg.max_concurrency,
-    ))
-    .layer(tower_http::trace::TraceLayer::new_for_http())
+    ));
+    let app = axum::Router::new()
+        .route("/healthz", axum::routing::get(|| async { "ok" }))
+        .merge(mcp);
+
+    #[cfg(feature = "web")]
+    let app = if cfg.web_enabled {
+        app.merge(crate::web::router(ctx.clone()))
+    } else {
+        app
+    };
+
+    app.layer(tower_http::trace::TraceLayer::new_for_http())
 }
 
 /// Bind `ctx.cfg.listen` and serve until shutdown.

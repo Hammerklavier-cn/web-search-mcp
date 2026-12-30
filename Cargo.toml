@@ -8,13 +8,20 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-default = ["deepseek", "brave", "http", "stdio"]
+default = ["deepseek", "brave", "http", "stdio", "web"]
 # Search & fetch providers
 deepseek = []
 brave = []
 # Transports
 http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]
 stdio = ["rmcp/transport-io"]
+# Embedded web UI (Leptos CSR WASM build in web/dist). Pure-Rust gzip/br only (no zstd).
+web = [
+    "http",
+    "dep:rust-embed",
+    "tower-http/compression-gzip",
+    "tower-http/compression-br",
+]
 
 [dependencies]
 # MCP protocol (official Rust SDK). Server side only; client lives in dev-dependencies.
@@ -27,6 +34,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal
 axum = { version = "0.8", optional = true }
 tower = { version = "0.5", features = ["limit", "util"] }
 tower-http = { version = "0.7", optional = true, features = ["limit", "timeout", "trace"] }
+# Embedded static web UI (WASM SPA). Compresses pre-embedded assets with pure-Rust miniz_oxide/brotli.
+rust-embed = { version = "8", optional = true, features = ["include-exclude"] }
 http = "1"
 bytes = "1"
 

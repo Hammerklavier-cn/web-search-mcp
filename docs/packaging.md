@@ -116,11 +116,19 @@ GCC toolchain or `cargo-zigbuild`).
 ### Dockerfile design
 
 - Multi-stage build with build context = **repository root**:
+  - Web builder: `FROM rust:1-bookworm AS web-builder`, `ENV RUSTC_BOOTSTRAP=1`,
+    adds the `wasm32-unknown-unknown` rustup target and downloads the prebuilt
+    musl `trunk` release binary into `/usr/local/bin` (no slow source build of
+    Trunk). Copies the minimal frontend inputs (`web/Cargo.toml`,
+    `web/Cargo.lock`, `web/Trunk.toml`, `web/index.html`, `web/src`,
+    `web/styles`, `web/favicon.svg`) and runs `trunk build --release --locked`
+    to produce `/build/web/dist`.
   - Builder: `FROM rust:1-bookworm AS builder`, `ENV RUSTC_BOOTSTRAP=1`,
-    `WORKDIR /build`. Copies only `Cargo.toml`, `Cargo.lock`, `.cargo/` and `src/`
-    (Cargo auto-discovers no tests dir and builds lib+bin cleanly), runs
-    `cargo build --release --locked`. Note `.cargo/config.toml` is also copied so
-    the repository's cargo config applies.
+    `WORKDIR /build`. Copies `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`,
+    `src/` and `web/dist` from `web-builder`, then runs
+    `cargo build --release --locked` so `rust-embed` compiles the real web UI
+    into the binary. Note `.cargo/config.toml` is also copied so the
+    repository's cargo config applies.
   - Runtime: `FROM debian:bookworm-slim` (same Debian 12 / glibc as builder).
     Installs `ca-certificates` and `curl` (for `HEALTHCHECK`; the binary itself
     uses embedded webpki roots), creates system user/group `web-search-mcp`
@@ -136,10 +144,14 @@ GCC toolchain or `cargo-zigbuild`).
   - Entrypoint: exec form `ENTRYPOINT ["/usr/local/bin/web-search-mcp"]` with no
     `CMD`, so signals reach PID 1 directly, default transport stays HTTP, and
     appended arguments (`--transport stdio`, etc.) pass straight through.
-- `.dockerignore` excludes `.git`, `.github`, `target`, `dist`, `tests`,
+- `.dockerignore` excludes `.git`, `.github`, `target`, root `dist`, `tests`,
   `deny.toml`, `rust-toolchain.toml`, editor noise — deliberately **keeps**
-  `.cargo/`, `src/`, `Cargo.toml` and `Cargo.lock`. Excluding `rust-toolchain.toml`
-  avoids the container's rustup installing extra components (`clippy`/`rustfmt`).
+  `.cargo/`, `src/`, `build.rs`, `web/` (sources for `web-builder`), `Cargo.toml`
+  and `Cargo.lock`. Excluding `rust-toolchain.toml` avoids the container's rustup
+  installing extra components (`clippy`/`rustfmt`).
+- The image serves the embedded Web UI at `GET /` (plus `/api/info` and embedded
+  static assets) alongside `POST /deepseek`, `POST /brave` and `GET /healthz`.
+  Pass `--no-web` or `-e WSM_WEB_ENABLED=false` to the container to disable it.
 
 ### Wrapper options
 
@@ -464,8 +476,9 @@ Release jobs run only on:
   - `draft` (boolean, default `false`): create a **draft** GitHub release and
     **skip** pushing Docker images to GHCR.
 
-`release-prep` has `needs: [fmt, check, clippy, test, packaging, packaging-windows, deny]`,
-so all normal CI gates must pass on the tagged commit before release builds start.
+`release-prep` has `needs: [fmt, check, clippy, test, packaging, packaging-windows, build-web, deny]`,
+so all normal CI gates (plus the `build-web` frontend build) must pass on the
+tagged commit before release builds start.
 
 `release-prep` enforces:
 
@@ -480,6 +493,17 @@ so all normal CI gates must pass on the tagged commit before release builds star
    `make_latest: false`, and omits Docker `X.Y` and `latest` tags.
 
 ### Release artifact matrix
+
+Every release package embeds the **same** web UI: a dedicated `build-web` CI job
+builds `web/dist` once on `ubuntu-latest` via `scripts/build-web.sh` (Trunk) and
+uploads it as the `web-dist` artifact. Both `release-linux` and `release-windows`
+download that artifact into `web/dist` before `cargo build --release --locked`,
+so `rust-embed` embeds identical assets into every cross-compiled binary. The
+release Docker images (`scripts/Dockerfile.prebuilt`) reuse those musl binaries,
+so they embed the UI too without any Node/Trunk step inside Docker. Package
+layouts (`.deb`, `.rpm`, `.tar.xz`, Windows `.tar.xz`) are **unchanged** — the web
+UI lives inside the binary, not in extra static files on disk. Builds without
+`web/dist` fall back to a tiny placeholder page from `build.rs`.
 
 Builds run natively on GitHub-hosted runners (repo is public, so `ubuntu-22.04-arm`
 ARM64 runners are free):

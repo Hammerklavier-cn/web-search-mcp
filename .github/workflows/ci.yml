@@ -222,6 +222,33 @@ jobs:
           fi
           echo "Windows packaging smoke checks passed."
 
+  build-web:
+    name: build embedded web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Build web UI with Trunk
+        run: bash scripts/build-web.sh
+      - name: Verify web dist output
+        run: |
+          set -euo pipefail
+          test -s web/dist/index.html
+      - name: Upload web dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -238,7 +265,7 @@ jobs:
   release-prep:
     name: release metadata
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    needs: [fmt, check, clippy, test, packaging, packaging-windows, deny]
+    needs: [fmt, check, clippy, test, packaging, packaging-windows, build-web, deny]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -428,6 +455,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm xz-utils binutils
+      - name: Download prebuilt web UI assets
+        uses: actions/download-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
       - name: Build release binary and smoke check
         run: |
           set -euo pipefail
@@ -561,6 +593,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-windows-${{ matrix.label }}
+      - name: Download prebuilt web UI assets
+        uses: actions/download-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
       - name: Build with x86_64-pc-windows-gnu via UCRT64 gcc
         shell: msys2 {0}
         run: |
@@ -830,3 +867,6 @@ jobs:
             exit 1
           fi
           echo "Container HTTP /healthz smoke check passed."
+          curl -fsS http://127.0.0.1:18080/ -o /tmp/wsm-index.html
+          grep -qE '<html|web-search-mcp' /tmp/wsm-index.html
+          echo "Container web UI / smoke check passed."

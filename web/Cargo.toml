@@ -1,0 +1,40 @@
+[package]
+name = "web-search-mcp-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-only"
+publish = false
+
+# Standalone crate on purpose: NOT a member of the root workspace, so host
+# `cargo clippy --all-targets` and root `cargo-deny` never compile this WASM UI.
+# Built with `trunk build` (scripts/build-web.sh) into `../web/dist`.
+
+[dependencies]
+leptos = { version = "0.8", default-features = false, features = ["csr"] }
+leptos_router = { version = "0.8", default-features = false }
+# On wasm32-unknown-unknown reqwest uses browser fetch (no rustls/ring/aws-lc).
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Location",
+    "Document",
+    "Element",
+    "Navigator",
+    "Storage",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "HtmlTextAreaElement",
+    "console",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

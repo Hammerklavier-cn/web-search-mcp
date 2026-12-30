@@ -23,8 +23,10 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 | `--search-qps <qps>` | `WSM_SEARCH_QPS` | `100` | both | Local per-key QPS guard for DeepSeek text & image search. |
 | `--fetch-qps <qps>` | `WSM_FETCH_QPS` | `25` | both | Local per-key QPS guard for DeepSeek fetch. |
 | `--brave-search-qps <qps>` | `WSM_BRAVE_SEARCH_QPS` | `20` | both | Local per-key QPS guard for Brave web search. |
-| `--max-concurrency <n>` | `WSM_MAX_CONCURRENCY` | `512` | HTTP | Maximum concurrent in-flight HTTP requests (`ConcurrencyLimitLayer` backpressure). |
+| `--max-concurrency <n>` | `WSM_MAX_CONCURRENCY` | `512` | HTTP | Maximum concurrent in-flight MCP requests (`ConcurrencyLimitLayer` on MCP routes). |
 | `--allowed-host <h1,h2>` | `WSM_ALLOWED_HOSTS` | empty | HTTP | Additional allowed `Host` header values on MCP routes (comma-separated env, or repeatable CLI flag). |
+| `--web[=<bool>]` | `WSM_WEB_ENABLED` | `true` | HTTP | Serve the embedded web UI on `/` (requires cargo feature `web`, default on). Pass `--web=false` or `--web false` to disable. |
+| `--no-web` (switch) | — | `false` | HTTP | Disable serving the embedded web UI (overrides `--web` and `WSM_WEB_ENABLED`); MCP endpoints and `/healthz` remain available. |
 | `-h, --help` | — | — | both | Print help (includes current env var defaults). |
 | `-V, --version` | — | — | both | Print version. |
 
@@ -94,7 +96,32 @@ Defaults vs upstream quotas:
   listed in `--allowed-host` / `WSM_ALLOWED_HOSTS` (comma-separated in env),
   otherwise rmcp rejects requests on the MCP endpoints with an HTTP error.
 - `GET /healthz` is a plain axum route outside rmcp's Host check, so load-balancer
-  and container healthchecks work regardless of `Host`.
+  and container healthchecks work regardless of `Host`. Web UI and `/api/info`
+  routes are also plain axum routes outside rmcp's Host check.
+
+## Embedded web UI
+
+When compiled with the `web` feature (part of the default feature set; implies
+`http`) and enabled at runtime (`--web` / `WSM_WEB_ENABLED`, default `true`):
+
+- HTTP mode serves an embedded single-page UI (Leptos CSR built with Trunk,
+  embedded via `rust-embed` at compile time — no runtime filesystem or Node
+  dependency) at `/` and the client-side routes `/guide`, `/download`,
+  `/playground`, `/docs`, `/status`: overview, quick-start guide, package
+  download selector, online MCP playground, documentation, and instance status.
+- `GET /api/info` returns non-sensitive JSON metadata (`name`, `version`,
+  `providers`, `cache_enabled`, `max_concurrency`, `web_enabled`, `repo_url`).
+  No API keys or secrets are included.
+- Responses use a strict Content-Security-Policy (`script-src 'self'
+  'wasm-unsafe-eval'`, no script `'unsafe-inline'`): Trunk's inline module loader
+  is extracted and served from `/__loader.js`. Hashed `.wasm`/`.js` assets are
+  cached immutably; HTML is `no-cache`.
+- MCP endpoints (`POST /deepseek`, `POST /brave`) and `GET /healthz` are
+  unaffected and never shadowed by the web router. Unmatched paths (including
+  typos like `/deepsekk`) return **404**, never SPA HTML.
+- `--no-web`, `--web=false`, or `WSM_WEB_ENABLED=false` disables the UI while
+  keeping MCP endpoints and `/healthz` working. If compiled without the `web`
+  feature, no web UI is served (and `--web` is hidden and defaults to `false`).
 
 ## Outbound HTTP proxy note
 
