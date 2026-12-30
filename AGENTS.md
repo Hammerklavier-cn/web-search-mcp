@@ -94,7 +94,7 @@ Do **not** break these without explicit user instruction:
    - `StreamableHttpServerConfig` uses `.with_legacy_session_mode(false)` and
      `.with_json_response(true)` (`LocalSessionManager` passed as required
      placeholder; no server-side session state is kept).
-   - `/deepseek` max body 48 MiB (image base64); `/brave` max body 2 MiB.
+   - `/deepseek` max body 48 MiB (image base64); `/brave` and all other provider routes max body 2 MiB.
    - Both MCP routes use `.with_allowed_hosts(allowed_hosts)` where
      `allowed_hosts` = `["localhost", "127.0.0.1", "::1"]` + `cfg.allowed_hosts`.
    - `GET /healthz` is a plain axum route (`200 "ok"`), outside rmcp Host checks.
@@ -116,8 +116,10 @@ Do **not** break these without explicit user instruction:
      if `web/dist/index.html` is missing so non-frontend builds still compile.
 6. **Feature independence of shared code (`src/lib.rs`, `src/tools_common.rs`).**
    - Cargo features:
-     - `default = ["deepseek", "brave", "http", "stdio", "web"]`
-     - `deepseek = []`, `brave = []`
+     - `default` = all 13 provider features (`deepseek`, `brave`, `tavily`, `kagi`,
+       `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`,
+       `searxng`) plus `http`, `stdio`, `web`.
+     - Each provider feature is `<name> = []` (independent, zero new deps).
      - `http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]`
      - `stdio = ["rmcp/transport-io"]`
      - `web = ["http", "dep:rust-embed", "tower-http/compression-gzip", "tower-http/compression-br"]`
@@ -125,8 +127,9 @@ Do **not** break these without explicit user instruction:
      (`cargo check --no-default-features --features brave,http`) still compile and
      serve **no** web UI (runtime `web_enabled` defaults to `false` there; runtime
      `--no-web` disables it even in `web` builds).
-   - `src/tools.rs` is `#[cfg(feature = "deepseek")]`; `src/tools_brave.rs` is
-     `#[cfg(feature = "brave")]`. Shared handler helpers (`resolve_key`,
+   - `src/tools.rs` is `#[cfg(feature = "deepseek")]`, `src/tools_brave.rs` is
+     `#[cfg(feature = "brave")]`, and `src/tools_<name>.rs` is
+     `#[cfg(feature = "<name>")]` for each additional provider. Shared handler helpers (`resolve_key`,
      `into_tool_result`, `to_structured`) live in feature-independent
      `src/tools_common.rs` (`pub(crate)`) specifically so `--no-default-features
      --features brave,http` compiles without `tools.rs`. Put new cross-provider
@@ -152,14 +155,16 @@ src/
 ├── cache.rs           # moka async cache, CachedResponse, should_use_cache, params_fingerprint
 ├── ratelimit.rs       # per-key token buckets
 ├── provider/
-│   ├── mod.rs         # unified types (SearchRequest/Result, FetchRequest/Response, ImageSearch*) + capability traits
+│   ├── mod.rs         # unified types + capability traits + ProviderMeta registry (enabled_providers_meta)
 │   ├── deepseek.rs    # DeepSeek adapter (POST /v1/tools/search and /v1/tools/fetch)
-│   └── brave.rs       # Brave adapter (GET /res/v1/web/search, validate_request) — verified against official OpenAPI
+│   ├── brave.rs       # Brave adapter (GET /res/v1/web/search, validate_request)
+│   └── <name>.rs      # tavily, kagi, firecrawl, exa, bocha, zhipu, serper, youcom, linkup, jina, searxng adapters
 ├── tools_common.rs    # feature-independent resolve_key / into_tool_result / to_structured
 ├── tools.rs           # DeepSeek MCP tools (feature `deepseek`): WebSearchArgs, ImageSearchArgs, WebFetchArgs
 ├── tools_brave.rs     # Brave MCP tools (feature `brave`): BraveSearchArgs
+├── tools_<name>.rs    # Per-provider MCP tools for the other 11 providers (feature `<name>`)
 ├── server/
-│   ├── http.rs        # router(ctx) and serve(ctx): /deepseek, /brave, /healthz (+ web router when enabled)
+│   ├── http.rs        # router(ctx) and serve(ctx): /<provider> (13 routes), /healthz (+ web router when enabled)
 │   └── stdio.rs       # stdio serve(ctx, provider, static_key)
 ├── web.rs             # #[cfg(feature = "web")] rust-embed SPA + /api/info router, CSP, /__loader.js extraction
 build.rs               # ensures web/dist/index.html exists (placeholder fallback) for rust-embed
@@ -177,7 +182,8 @@ tests/
 ├── common/mod.rs      # shared test harness (ctx builder with wiremock base URLs, spawn_http_server, mcp_client)
 ├── *_search.rs / deepseek_fetch.rs / deepseek_image.rs   # provider unit/integration tests against wiremock
 ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
-├── e2e_http.rs, e2e_brave.rs, e2e_stdio.rs               # real MCP client (rmcp) end-to-end tests
+├── e2e_http.rs, e2e_brave.rs, e2e_<name>.rs, e2e_stdio.rs # real MCP client (rmcp) end-to-end tests
+├── multi_provider_http.rs # all routes' tools/list match EXPECTED and /api/info provider_details.tools
 ├── web_ui.rs          # web UI routes/CSP/assets/404s, /api/info, --no-web, CLI parsing (works w/ real or placeholder dist)
 └── tls_smoke.rs       # #[ignore]d live network smoke test (requires internet access)
 scripts/               # build-web.sh (Trunk), build-docker.sh, Dockerfile (web-builder stage), Dockerfile.prebuilt,
@@ -246,10 +252,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test --all-features
 
 # Feature matrix checks — provider-only and transport-only combinations MUST compile
-cargo check --no-default-features --features "deepseek,http"
-cargo check --no-default-features --features "brave,http"
-cargo check --no-default-features --features "deepseek,stdio"
-cargo check --no-default-features --features "brave,stdio"
+# (all 13 provider features work standalone with http or stdio; tests for new
+# providers start with #![cfg(feature = "<name>")])
+for p in deepseek brave tavily kagi firecrawl exa bocha zhipu serper youcom linkup jina searxng; do
+  RUSTFLAGS="-D warnings" cargo check --no-default-features --features "$p,http" --lib
+  RUSTFLAGS="-D warnings" cargo check --no-default-features --features "$p,stdio" --lib
+done
 cargo check --no-default-features --features "deepseek,brave,http,stdio"
 
 # cargo-deny (advisories requires network access to github.com for the RustSec DB)
@@ -276,6 +284,17 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   `cargo check` without a prior frontend build embed the placeholder `index.html`
   written by `build.rs`; `tests/web_ui.rs` passes with either real or placeholder
   `web/dist`.
+- **Parallel git worktrees + shared `CARGO_TARGET_DIR` pitfall**: Cargo on this
+  Windows GNU build hashes local units identically across worktrees, so agents
+  sharing one target dir can link stale rlibs from other branches. Give parallel
+  worktree agents **separate** `CARGO_TARGET_DIR` directories (or verify merges in
+  main checkout with a fresh target dir).
+- **`/api/info` public metadata fields**: `provider_details` intentionally exposes
+  env var NAMES (`TAVILY_API_KEY`) and upstream auth header labels
+  (`X-Subscription-Token`). `tests/web_ui.rs` asserts on allowed JSON key names /
+  whitelist structure, not naive substring bans on `api_key`/`token`. When
+  adding/changing tools, keep `ProviderMeta.tools` in `src/provider/mod.rs` in sync
+  — `tests/multi_provider_http.rs` enforces equality with live `tools/list`.
 - **Ignored tests**: `tests/tls_smoke.rs` makes a real outbound TLS connection and is
   `#[ignore]`d by default (so offline/CI runs are deterministic). Only run
   `cargo test --test tls_smoke -- --ignored` when internet access to the real

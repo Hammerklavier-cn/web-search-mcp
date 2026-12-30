@@ -836,21 +836,33 @@ pub fn Playground() -> impl IntoView {
                     match s.list_tools().await {
                         Ok(list) if !list.is_empty() => {
                             let names: Vec<String> = list.iter().map(|t| t.name.clone()).collect();
+                            let cur = selected_tool.get_untracked();
+                            let next_tool = if names.contains(&cur) {
+                                cur
+                            } else {
+                                names
+                                    .first()
+                                    .cloned()
+                                    .unwrap_or_else(|| "web_search".into())
+                            };
+                            // Always rebuild form specs from the real server schemas:
+                            // otherwise switching between providers that share a
+                            // tool name (e.g. web_search) keeps fallback-only fields.
+                            let specs = fields_for(&prov, &next_tool, &list);
+                            let mut next_form = default_form_for(&specs);
+                            let prev_form = form.get_untracked();
+                            for spec in &specs {
+                                if let Some(val) =
+                                    prev_form.get(&spec.key).filter(|v| !v.is_empty())
+                                {
+                                    next_form.insert(spec.key.clone(), val.clone());
+                                }
+                            }
+                            json_text.set(default_json_for_tool(&next_tool, &specs, &prov));
+                            form.set(next_form);
+                            selected_tool.set(next_tool);
                             tools.set(list);
                             tools_from_server.set(true);
-                            let cur = selected_tool.get_untracked();
-                            if !names.contains(&cur)
-                                && let Some(first) = names.first()
-                            {
-                                select_tool(
-                                    first.clone(),
-                                    &prov,
-                                    tools,
-                                    selected_tool,
-                                    form,
-                                    json_text,
-                                );
-                            }
                             connect_error.set(None);
                         }
                         Ok(_) => {

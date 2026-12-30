@@ -10,7 +10,7 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 |---|---|---|---|---|
 | `--transport <http\|stdio>` | `WSM_TRANSPORT` | `http` | both | Transport to serve. |
 | `--listen <addr>` | `WSM_LISTEN` | `127.0.0.1:8080` | HTTP | Listen socket address. |
-| `--provider <deepseek\|brave>` | `WSM_PROVIDER` | `deepseek` | stdio | Provider served in stdio mode (HTTP routes by path instead). |
+| `--provider <name>` | `WSM_PROVIDER` | `deepseek` | stdio | Provider served in stdio mode: `deepseek`, `brave`, `tavily`, `kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`, `searxng` (HTTP routes by path `/<name>` instead). |
 | `--deepseek-api-key <key>` | `DEEPSEEK_API_KEY` | unset | stdio | DeepSeek API key for stdio mode (HTTP uses per-request `Authorization` header). Env value is hidden in `--help` output. |
 | `--deepseek-base-url <url>` | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | both | DeepSeek API base URL (trailing `/` stripped). Override for tests/proxies. |
 | `--brave-api-key <key>` | `BRAVE_API_KEY` | unset | stdio | Brave API key for stdio mode. Env value is hidden in `--help` output. |
@@ -30,6 +30,27 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 | `-h, --help` | — | — | both | Print help (includes current env var defaults). |
 | `-V, --version` | — | — | both | Print version. |
 
+
+### 各供应商专属配置（HTTP 模式 Key 均按请求传入，stdio 使用 Key 列）
+
+通用 QPS 说明：`WSM_<NAME>_SEARCH_QPS` 默认 `20`、`WSM_<NAME>_FETCH_QPS` 默认 `25`（不暴露 `web_fetch` 的供应商预留 fetch 桶但不会被使用）。另有 `JINA_SEARCH_BASE_URL`（默认 `https://s.jina.ai`，Jina 搜索专用；`JINA_BASE_URL` 默认 `https://r.jina.ai` 用于抓取）。
+
+| `--provider` 值 / 路由后缀 | Key 环境变量 / CLI | Base URL 环境变量与默认值 | QPS 环境变量（默认值） |
+|---|---|---|---|
+| `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_BASE_URL`（`https://api.deepseek.com`） | `WSM_SEARCH_QPS`（100）/ `WSM_FETCH_QPS`（25） |
+| `brave` | `BRAVE_API_KEY` | `BRAVE_BASE_URL`（`https://api.search.brave.com`） | `WSM_BRAVE_SEARCH_QPS`（20） |
+| `tavily` | `TAVILY_API_KEY` / `--tavily-api-key` | `TAVILY_BASE_URL`（默认 `https://api.tavily.com`） | `WSM_TAVILY_SEARCH_QPS`（20）/ `WSM_TAVILY_FETCH_QPS`（25） |
+| `kagi` | `KAGI_API_KEY` / `--kagi-api-key` | `KAGI_BASE_URL`（默认 `https://kagi.com`） | `WSM_KAGI_SEARCH_QPS`（20）/ `WSM_KAGI_FETCH_QPS`（25） |
+| `firecrawl` | `FIRECRAWL_API_KEY` / `--firecrawl-api-key` | `FIRECRAWL_BASE_URL`（默认 `https://api.firecrawl.dev`） | `WSM_FIRECRAWL_SEARCH_QPS`（20）/ `WSM_FIRECRAWL_FETCH_QPS`（25） |
+| `exa` | `EXA_API_KEY` / `--exa-api-key` | `EXA_BASE_URL`（默认 `https://api.exa.ai`） | `WSM_EXA_SEARCH_QPS`（20）/ `WSM_EXA_FETCH_QPS`（25） |
+| `bocha` | `BOCHA_API_KEY` / `--bocha-api-key` | `BOCHA_BASE_URL`（默认 `https://api.bochaai.com`） | `WSM_BOCHA_SEARCH_QPS`（20）/ `WSM_BOCHA_FETCH_QPS`（25） |
+| `zhipu` | `ZHIPU_API_KEY` / `--zhipu-api-key` | `ZHIPU_BASE_URL`（默认 `https://open.bigmodel.cn`） | `WSM_ZHIPU_SEARCH_QPS`（20）/ `WSM_ZHIPU_FETCH_QPS`（25） |
+| `serper` | `SERPER_API_KEY` / `--serper-api-key` | `SERPER_BASE_URL`（默认 `https://google.serper.dev`） | `WSM_SERPER_SEARCH_QPS`（20）/ `WSM_SERPER_FETCH_QPS`（25） |
+| `youcom` | `YOUCOM_API_KEY` / `--youcom-api-key` | `YOUCOM_BASE_URL`（默认 `https://ydc-index.io`） | `WSM_YOUCOM_SEARCH_QPS`（20）/ `WSM_YOUCOM_FETCH_QPS`（25） |
+| `linkup` | `LINKUP_API_KEY` / `--linkup-api-key` | `LINKUP_BASE_URL`（默认 `https://api.linkup.so`） | `WSM_LINKUP_SEARCH_QPS`（20）/ `WSM_LINKUP_FETCH_QPS`（25） |
+| `jina` | `JINA_API_KEY` / `--jina-api-key` | `JINA_BASE_URL`（默认 `https://r.jina.ai（搜索 s.jina.ai）`） | `WSM_JINA_SEARCH_QPS`（20）/ `WSM_JINA_FETCH_QPS`（25） |
+| `searxng` | `SEARXNG_API_KEY` / `--searxng-api-key` | `SEARXNG_BASE_URL`（默认 `http://127.0.0.1:8888`） | `WSM_SEARXNG_SEARCH_QPS`（20）/ `WSM_SEARXNG_FETCH_QPS`（25） |
+
 Environment-only setting:
 
 - `RUST_LOG` (default `info`): `tracing_subscriber::EnvFilter` directive string
@@ -48,6 +69,12 @@ Environment-only setting:
   / `DEEPSEEK_API_KEY` (when `--provider deepseek`) or `--brave-api-key` /
   `BRAVE_API_KEY` (when `--provider brave`). stdio mode also accepts an
   `Authorization` header if injected by a client, falling back to the static key.
+  For any new provider `--provider <name>` reads `--<name>-api-key` / `<NAME>_API_KEY`.
+  **SearXNG exception**: `/searxng` works without any API key — when no client
+  Bearer key and no static key are present it falls back to a local-only anonymous
+  sentinel for rate-limit/cache bucketing and sends no `Authorization` header to
+  the SearXNG instance (set `SEARXNG_API_KEY` or send Bearer to use an
+  authenticated instance).
 
 ## Caching (`src/cache.rs`)
 
@@ -58,7 +85,7 @@ Environment-only setting:
   - If server caching is disabled, per-request `use_cache` cannot turn it on.
   - If server caching is enabled, requests use the cache unless they pass
     `use_cache: false` (which skips both cache lookup and cache insert).
-- Cache keys combine the provider label (`"deepseek"` / `"brave"`), the caller's
+- Cache keys combine the provider label (`"deepseek"`, `"brave"`, `"tavily"`, ... matching its id), the caller's
   **SHA-256 key fingerprint** (`ApiKey::fingerprint`), and a SHA-256 fingerprint
   of the canonical JSON-serialized unified request struct
   (`params_fingerprint`). Two callers with different API keys never share cache
@@ -68,14 +95,16 @@ Environment-only setting:
 ## Local QPS guards (`src/ratelimit.rs`)
 
 Token-bucket limiters run **per API key** (isolated per caller) and are checked
-*after* parameter validation and *before* cache lookup. `AppContext` keeps three
-separate buckets (`src/context.rs`):
+*after* parameter validation and *before* cache lookup. `AppContext` keeps separate
+buckets per provider and capability (`src/context.rs`):
 
 - `search_limiter` (`--search-qps`): DeepSeek text & image search (shared DeepSeek
   search quota).
 - `fetch_limiter` (`--fetch-qps`): DeepSeek `web_fetch`.
-- `brave_search_limiter` (`--brave-search-qps`): Brave `web_search` (separate
-  upstream, separate quota).
+- `brave_search_limiter` (`--brave-search-qps`): Brave `web_search`.
+- For each additional provider `<name>`: `<name>_search_limiter` and
+  `<name>_fetch_limiter` (`WSM_<NAME>_SEARCH_QPS` default 20, `WSM_<NAME>_FETCH_QPS`
+  default 25). Serper uses `serper_search_limiter` for both text and image search.
 
 Because they run before the cache, cache hits also consume a local rate-limit
 token (protecting the server and upstream equally). Exceeding the local limit
@@ -91,7 +120,7 @@ Defaults vs upstream quotas:
 
 ## Host header allowlist (DNS rebinding protection)
 
-- `localhost`, `127.0.0.1` and `::1` are always allowed on `/deepseek` and `/brave`.
+- `localhost`, `127.0.0.1` and `::1` are always allowed on every MCP route (`/deepseek`, `/brave`, ... `/<provider>`).
 - Any public hostname or non-loopback IP in the HTTP `Host` header **must** be
   listed in `--allowed-host` / `WSM_ALLOWED_HOSTS` (comma-separated in env),
   otherwise rmcp rejects requests on the MCP endpoints with an HTTP error.
@@ -110,13 +139,16 @@ When compiled with the `web` feature (part of the default feature set; implies
   `/playground`, `/docs`, `/status`: overview, quick-start guide, package
   download selector, online MCP playground, documentation, and instance status.
 - `GET /api/info` returns non-sensitive JSON metadata (`name`, `version`,
-  `providers`, `cache_enabled`, `max_concurrency`, `web_enabled`, `repo_url`).
+  `providers`, `provider_details` (per-provider `id`, `display_name`, `path`,
+  `tools`, `key_env`, `auth_label`, `description`), `cache_enabled`,
+  `max_concurrency`, `web_enabled`, `repo_url`). The embedded UI renders provider
+  cards/tabs/selectors dynamically from this metadata and live MCP `tools/list`.
   No API keys or secrets are included.
 - Responses use a strict Content-Security-Policy (`script-src 'self'
   'wasm-unsafe-eval'`, no script `'unsafe-inline'`): Trunk's inline module loader
   is extracted and served from `/__loader.js`. Hashed `.wasm`/`.js` assets are
   cached immutably; HTML is `no-cache`.
-- MCP endpoints (`POST /deepseek`, `POST /brave`) and `GET /healthz` are
+- MCP endpoints (`POST /<provider>`, e.g. `/deepseek`, `/brave`, `/tavily`) and `GET /healthz` are
   unaffected and never shadowed by the web router. Unmatched paths (including
   typos like `/deepsekk`) return **404**, never SPA HTML.
 - `--no-web`, `--web=false`, or `WSM_WEB_ENABLED=false` disables the UI while

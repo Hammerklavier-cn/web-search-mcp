@@ -96,17 +96,42 @@ impl Error {
             }
         }
 
+        fn from_inner(
+            inner: &serde_json::Map<String, serde_json::Value>,
+        ) -> (Option<String>, Option<String>) {
+            let msg = ["message", "detail", "msg"]
+                .iter()
+                .find_map(|k| inner.get(*k).and_then(as_string))
+                .or_else(|| {
+                    inner
+                        .get("detail")
+                        .filter(|d| !d.is_null())
+                        .map(|d| d.to_string())
+                });
+            let code = inner.get("code").and_then(as_string);
+            (msg, code)
+        }
+
         let val = serde_json::from_slice::<serde_json::Value>(body).ok();
         let mut message = None;
         let mut code = None;
         if let Some(obj) = val.as_ref().and_then(|v| v.as_object()) {
-            if let Some(err) = obj.get("error") {
+            if let Some(err) = obj.get("error").or_else(|| obj.get("errors")) {
                 if let Some(inner) = err.as_object() {
-                    message = ["message", "detail", "msg"]
-                        .iter()
-                        .find_map(|k| inner.get(*k).and_then(as_string))
-                        .or_else(|| inner.get("detail").map(|d| d.to_string()));
-                    code = inner.get("code").and_then(as_string);
+                    let (m, c) = from_inner(inner);
+                    message = m;
+                    code = c;
+                } else if let Some(arr) = err.as_array() {
+                    // Kagi style: `"error": [{"code":..., "message":...}]` (or `errors`).
+                    if let Some(first) = arr.first() {
+                        if let Some(inner) = first.as_object() {
+                            let (m, c) = from_inner(inner);
+                            message = m;
+                            code = c;
+                        } else {
+                            message = as_string(first);
+                        }
+                    }
                 } else if let Some(s) = as_string(err) {
                     message = Some(s);
                 }
@@ -220,6 +245,20 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+
+        let arr_err = br#"{"meta":{"version":"v1"},"data":null,"error":[{"code":10201,"message":"Invalid query parameter","location":"query"}]}"#;
+        match Error::from_upstream(400, None, arr_err) {
+            Error::Upstream { code, message, .. } => {
+                assert_eq!(code.as_deref(), Some("10201"));
+                assert_eq!(message, "Invalid query parameter");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let arr_errors = br#"{"errors":[{"message":"Too many requests"}]}"#;
+        assert_eq!(
+            Error::from_upstream(429, None, arr_errors).to_string(),
+            "upstream HTTP 429: Too many requests"
+        );
 
         let nested_detail = br#"{"detail":{"error":"Tavily quota exceeded"}}"#;
         assert_eq!(

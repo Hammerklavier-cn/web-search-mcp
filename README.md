@@ -6,17 +6,29 @@ A high-performance [MCP](https://modelcontextprotocol.io/) server written in Rus
 that exposes web **search & fetch** tools backed by upstream search providers.
 Supported providers:
 
-- **DeepSeek** ([Search](https://api-docs.deepseek.com/zh-cn/guides/search/) +
-  [Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)) — web search, image
-  search (text-to-image and image-to-image), and page fetch.
-- **Brave Search** — web search (no public fetch endpoint).
+The server supports **13 providers** (each a Cargo feature and HTTP route):
+
+- **DeepSeek** (`/deepseek`) — web search, image search (text-to-image and
+  image-to-image), page fetch.
+- **Brave Search** (`/brave`) — web search.
+- **Tavily** (`/tavily`), **Kagi** (`/kagi`), **Firecrawl** (`/firecrawl`),
+  **Exa** (`/exa`), **Jina** (`/jina`) — web search + page fetch/Markdown extract
+  (Jina uses `r.jina.ai` Reader and `s.jina.ai` Search).
+- **Bocha** (`/bocha`, 博查), **Zhipu** (`/zhipu`, 智谱), **You.com** (`/youcom`),
+  **Linkup** (`/linkup`) — web search.
+- **Serper.dev** (`/serper`) — Google web search + text-to-image search (no fetch).
+- **SearXNG** (`/searxng`) — self-hosted metasearch, works without an API key
+  (optional Bearer token forwarded for protected instances).
+
+Full per-provider parameters and limits: [docs/providers.md](docs/providers.md).
 
 Key characteristics:
 
-- **Multi-tenant HTTP**: provider is selected by URL path (`/deepseek`, `/brave`),
-  and each client supplies its own provider API key per request via
-  `Authorization: Bearer <key>`. The server converts it to whatever the upstream
-  expects (`Bearer` for DeepSeek, `X-Subscription-Token` for Brave). Keys are
+- **Multi-tenant HTTP**: provider is selected by URL path (`/deepseek`, `/brave`,
+  `/tavily`, etc.), and each client supplies its own provider API key per request
+  via `Authorization: Bearer <key>`. The server converts it to whatever the
+  upstream expects (`Bearer`, `X-Subscription-Token`, `x-api-key` for Exa,
+  `X-API-KEY` for Serper, `X-API-Key` for You.com; SearXNG works keyless). Keys are
   never persisted, logged, or used raw as cache keys.
 - **Two transports**: stateless **Streamable HTTP** (server-to-server, scalable
   behind a reverse proxy) and **stdio** (local MCP clients, key from environment).
@@ -27,15 +39,16 @@ Key characteristics:
   [ferritls](https://crates.io/crates/ferritls-rustls) CryptoProvider and embedded
   `webpki-roots` CA certificates; OpenSSL, native-tls, ring and aws-lc are banned.
 - **Embedded web UI**: default builds include a Material Design Web UI compiled
-  into the binary and served at `/` in HTTP mode — no external web server, Node
-  runtime, or runtime static files needed. Disable with `--no-web`.
+  into the binary and served at `/` in HTTP mode — provider cards, tabs, config
+  examples and playground selectors render dynamically from `/api/info` and MCP
+  `tools/list` for all compiled providers. Disable with `--no-web`.
 
 Deeper reference material:
 
 - [docs/configuration.md](docs/configuration.md) — all CLI flags, environment
   variables, cache/QPS/retry tuning and reverse-proxy notes.
 - [docs/providers.md](docs/providers.md) — tool parameters, result fields, limits,
-  error codes and retry rules for DeepSeek and Brave.
+  error codes and retry rules for all supported providers.
 - [docs/packaging.md](docs/packaging.md) — building and customizing Docker, RPM,
   DEB and tar.xz packages.
 - [AGENTS.md](AGENTS.md) — architecture, invariants and development/testing guide.
@@ -159,6 +172,8 @@ WSM_LISTEN=0.0.0.0:8080 WSM_ALLOWED_HOSTS=mcp.example.com web-search-mcp
 ```bash
 DEEPSEEK_API_KEY=sk-... web-search-mcp --transport stdio --provider deepseek
 BRAVE_API_KEY=BSA...    web-search-mcp --transport stdio --provider brave
+TAVILY_API_KEY=tvly-...  web-search-mcp --transport stdio --provider tavily
+# ...all providers: --provider tavily|kagi|firecrawl|exa|bocha|zhipu|serper|youcom|linkup|jina|searxng
 ```
 
 Common runtime flags (full table in [docs/configuration.md](docs/configuration.md)):
@@ -178,6 +193,10 @@ Common runtime flags (full table in [docs/configuration.md](docs/configuration.m
 |---|---|---|
 | `POST /deepseek` | `Bearer <DeepSeek API key>` | `web_search`, `image_search`, `web_fetch` |
 | `POST /brave` | `Bearer <Brave API key>` | `web_search` |
+| `POST /tavily`, `/kagi`, `/firecrawl`, `/exa`, `/jina` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
+| `POST /bocha`, `/zhipu`, `/youcom`, `/linkup` | `Bearer <provider API key>` | `web_search` |
+| `POST /serper` | `Bearer <Serper API key>` | `web_search`, `image_search` (text-to-image) |
+| `POST /searxng` | optional (`Bearer <token>` or none) | `web_search` |
 | `GET /healthz` | none required | Liveness probe, returns `200 ok` |
 
 In HTTP mode a missing or malformed `Authorization` header is rejected as an MCP
@@ -252,8 +271,9 @@ curl -s -X POST http://127.0.0.1:8080/brave \
 To call a tool, use MCP `tools/call` with `params.name` and `params.arguments`
 (for example `{"name":"web_search","arguments":{"query":"rust http2","count":5}}`).
 Full tool parameters, result fields and limits are documented in
-[docs/providers.md](docs/providers.md). Note that `/brave` only provides
-`web_search` and its results do not contain full page bodies (`content` is empty).
+[docs/providers.md](docs/providers.md). Note that `/brave` (and other search-only
+endpoints) only provides `web_search` and results do not contain full page bodies
+(`content` is empty). Providers with `web_fetch` return Markdown page bodies.
 
 ### Cache per request
 
@@ -281,7 +301,9 @@ cargo build --release --locked
 ./target/release/web-search-mcp --help
 ```
 
-Default features are `deepseek`, `brave`, `http`, `stdio` and `web`. To embed the
+Default features are all 13 provider features (`deepseek`, `brave`, `tavily`,
+`kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`,
+`searxng`) plus `http`, `stdio` and `web`. To embed the
 full web UI (rather than the placeholder page `build.rs` writes when `web/dist`
 has not been built), run `scripts/build-web.sh` (requires `trunk` and the
 `wasm32-unknown-unknown` target) before `cargo build --release`. To build a
