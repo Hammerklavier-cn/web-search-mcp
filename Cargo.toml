@@ -24,6 +24,7 @@ default = [
     "searxng",
     "ollama",
     "marginalia",
+    "staan",
     "http",
     "stdio",
     "web",
@@ -44,6 +45,7 @@ jina = []
 searxng = []
 ollama = []
 marginalia = []
+staan = []
 # Transports
 http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]
 stdio = ["rmcp/transport-io"]

@@ -63,6 +63,9 @@ pub struct AppContext {
     pub searxng_fetch_limiter: RateLimiter,
     #[cfg(feature = "searxng")]
     pub searxng: crate::provider::searxng::SearxngProvider,
+    pub staan_search_limiter: RateLimiter,
+    #[cfg(feature = "staan")]
+    pub staan: crate::provider::staan::StaanProvider,
     pub marginalia_search_limiter: RateLimiter,
     #[cfg(feature = "marginalia")]
     pub marginalia: crate::provider::marginalia::MarginaliaProvider,
@@ -166,6 +169,12 @@ impl AppContext {
             searxng: crate::provider::searxng::SearxngProvider::new(
                 upstream.clone(),
                 cfg.searxng_base_url.clone(),
+            ),
+            staan_search_limiter: RateLimiter::new(cfg.staan_search_qps, cfg.staan_search_qps),
+            #[cfg(feature = "staan")]
+            staan: crate::provider::staan::StaanProvider::new(
+                upstream.clone(),
+                cfg.staan_base_url.clone(),
             ),
             marginalia_search_limiter: RateLimiter::new(
                 cfg.marginalia_search_qps,

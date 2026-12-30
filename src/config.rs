@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Staan,
     Marginalia,
     Ollama,
 }
@@ -283,6 +284,18 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Staan API key (stdio mode only; HTTP mode takes keys per request).
+    #[arg(long, env = "STAAN_API_KEY", hide_env_values = true)]
+    pub staan_api_key: Option<String>,
+
+    /// Staan API base URL (override for tests/proxies).
+    #[arg(long, env = "STAAN_BASE_URL", default_value = "https://api.staan.ai")]
+    pub staan_base_url: String,
+
+    /// Local per-key Staan search QPS guard.
+    #[arg(long, env = "WSM_STAAN_SEARCH_QPS", default_value_t = 20)]
+    pub staan_search_qps: u32,
+
     /// Marginalia API key (stdio mode only; HTTP mode takes keys per request).
     #[arg(long, env = "MARGINALIA_API_KEY", hide_env_values = true)]
     pub marginalia_api_key: Option<String>,
@@ -438,6 +451,8 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub staan_base_url: String,
+    pub staan_search_qps: u32,
     pub marginalia_base_url: String,
     pub marginalia_search_qps: u32,
     pub ollama_base_url: String,
@@ -495,6 +510,8 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            staan_base_url: cli.staan_base_url.trim_end_matches('/').to_string(),
+            staan_search_qps: cli.staan_search_qps,
             marginalia_base_url: cli.marginalia_base_url.trim_end_matches('/').to_string(),
             marginalia_search_qps: cli.marginalia_search_qps,
             ollama_base_url: cli.ollama_base_url.trim_end_matches('/').to_string(),

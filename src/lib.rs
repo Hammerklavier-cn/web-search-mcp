@@ -44,6 +44,8 @@ pub mod tools_ollama;
 pub mod tools_searxng;
 #[cfg(feature = "serper")]
 pub mod tools_serper;
+#[cfg(feature = "staan")]
+pub mod tools_staan;
 #[cfg(feature = "tavily")]
 pub mod tools_tavily;
 #[cfg(feature = "youcom")]
