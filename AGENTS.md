@@ -339,6 +339,13 @@ Gotchas learned on this repo — don't rediscover them the hard way:
     verbatim; tar.xz copies both verbatim. If you change the directive lines the
     scripts expect (`^ExecStart=`, `^EnvironmentFile=` — each must appear exactly
     once as a non-comment line), update `render_unit` and its sanity checks too.
+  - Admin config must never be overwritten on upgrade: DEB keeps the template in
+    `/usr/share/web-search-mcp/web-search-mcp.env` and `postinst` copies it to
+    `/etc/default/web-search-mcp` only if absent (deliberately NOT a dpkg conffile;
+    removed on `purge`); RPM uses `%config(noreplace)` on `/etc/sysconfig/...`;
+    tar.xz `install.sh` copies env only if absent and updates the unit in
+    `/etc/systemd/system/` only when unmodified (ignoring `ExecStart=`), else writes
+    `<unit>.new` beside it. Local unit tweaks go in systemd drop-ins.
 - Packaging script conventions: default output dir `dist/` (gitignored);
   `umask 022`; check static input files and build tools **before** invoking
   `cargo build`; exit codes `0` success, `1` runtime/build failure, `2` CLI usage

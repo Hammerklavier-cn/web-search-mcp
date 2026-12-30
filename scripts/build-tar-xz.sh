@@ -133,7 +133,9 @@ install.sh usage (inside the extracted archive):
       <prefix>/bin/web-search-mcp                         (0755)
       <prefix>/share/doc/web-search-mcp/{README.md,LICENSE}
       /etc/systemd/system/web-search-mcp.service          (ExecStart rewritten
-                                                           to <prefix>/bin/...)
+                                                          to <prefix>/bin/;
+                                                          local edits kept,
+                                                          new saved to .new)
       /etc/web-search-mcp/web-search-mcp.env              (only if absent)
 
 Manual installation without install.sh:
@@ -532,7 +534,9 @@ cat > "$STAGE_DIR/install.sh" <<'WSM_INSTALL_SH_EOF'
 #   <prefix>/bin/web-search-mcp                        (0755)
 #   <prefix>/share/doc/web-search-mcp/README.md        (0644)
 #   <prefix>/share/doc/web-search-mcp/LICENSE          (0644)
-#   /etc/systemd/system/web-search-mcp.service         (0644, unless --no-systemd)
+#   /etc/systemd/system/web-search-mcp.service         (0644, unless --no-systemd;
+#                                                       updated only if unmodified
+#                                                       since last install)
 #   /etc/web-search-mcp/web-search-mcp.env             (0644, unless --no-systemd;
 #                                                       skipped if it already exists)
 #
@@ -565,6 +569,12 @@ Options:
                     Takes precedence over $DESTDIR.
   --no-systemd      Do not install the systemd unit or environment file.
   -h, --help        Show this help and exit.
+
+Upgrade behavior:
+  The environment file is never overwritten if it already exists. The systemd
+  unit is updated only if it still matches the template (ignoring ExecStart=);
+  if you customized unit directives, your file is kept and the new default is
+  written next to it as <unit>.new for manual review.
 
 Examples:
   sudo ./install.sh
@@ -677,8 +687,10 @@ if ((INSTALL_SYSTEMD)); then
   # Rewrite ExecStart= to the actual installed binary path. Using awk with the
   # value passed via ENVIRON avoids sed regex/&/| escaping pitfalls for
   # arbitrary prefixes.
-  UNIT_TMP="$(mktemp "${TMPDIR:-/tmp}/web-search-mcp-unit.XXXXXX")"
-  trap 'rm -f -- "$UNIT_TMP"' EXIT
+  UNIT_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/web-search-mcp-unit.XXXXXX")"
+  trap 'rm -rf -- "$UNIT_TMP_DIR"' EXIT
+  UNIT_TMP="$UNIT_TMP_DIR/web-search-mcp.service"
+  UNIT_REF="$UNIT_TMP_DIR/reference.service"
   WSM_EXEC_START="$BIN_ABS" awk '
     BEGIN { exe = ENVIRON["WSM_EXEC_START"] }
     /^ExecStart=/ { print "ExecStart=" exe; next }
@@ -687,10 +699,36 @@ if ((INSTALL_SYSTEMD)); then
   if ! grep -q '^ExecStart=' "$UNIT_TMP"; then
     die "failed to set ExecStart= in systemd unit template: $UNIT_SRC"
   fi
-  install -D -m 0644 "$UNIT_TMP" "$UNIT_DEST"
-  rm -f -- "$UNIT_TMP"
+
+  if [[ -e "$UNIT_DEST" || -L "$UNIT_DEST" ]]; then
+    # Compare against the canonical template with the installed unit's own
+    # ExecStart= so prefix differences alone do not count as local edits.
+    EXISTING_EXEC="$(awk '/^ExecStart=/ { sub(/^ExecStart=/, ""); print; exit }' "$UNIT_DEST")"
+    if [[ -n "$EXISTING_EXEC" ]]; then
+      WSM_EXEC_START="$EXISTING_EXEC" awk '
+        BEGIN { exe = ENVIRON["WSM_EXEC_START"] }
+        /^ExecStart=/ { print "ExecStart=" exe; next }
+        { print }
+      ' "$UNIT_SRC" > "$UNIT_REF"
+    else
+      cp -- "$UNIT_SRC" "$UNIT_REF"
+    fi
+    if cmp -s -- "$UNIT_DEST" "$UNIT_REF"; then
+      install -D -m 0644 "$UNIT_TMP" "$UNIT_DEST"
+      printf 'Updated unmodified systemd unit: %s (ExecStart=%s)\n' "$UNIT_DEST" "$BIN_ABS"
+    else
+      # Local unit edits found: never overwrite them. Write the new default
+      # beside the existing unit for manual review and merging.
+      install -D -m 0644 "$UNIT_TMP" "$UNIT_DEST.new"
+      printf 'Keeping modified systemd unit: %s (local edits preserved)\n' "$UNIT_DEST"
+      printf '  New default unit saved to: %s.new (review/merge manually)\n' "$UNIT_DEST"
+    fi
+  else
+    install -D -m 0644 "$UNIT_TMP" "$UNIT_DEST"
+    printf 'Installed systemd unit: %s (ExecStart=%s)\n' "$UNIT_DEST" "$BIN_ABS"
+  fi
+  rm -rf -- "$UNIT_TMP_DIR"
   trap - EXIT
-  printf 'Installed systemd unit: %s (ExecStart=%s)\n' "$UNIT_DEST" "$BIN_ABS"
 
   if [[ -e "$ENV_DEST" || -L "$ENV_DEST" ]]; then
     printf 'Keeping existing configuration: %s (not overwritten)\n' "$ENV_DEST"

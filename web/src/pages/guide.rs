@@ -261,7 +261,8 @@ fn DeploySection() -> impl IntoView {
                                 <code>"web-search-mcp.service"</code>"，默认只监听回环地址 "<code>"127.0.0.1:8080"</code>"。"
                             </p>
                             <ul class="guide-list guide-plain-list">
-                                <li>"环境配置文件：Debian / Ubuntu 为 "<code>"/etc/default/web-search-mcp"</code>"；Fedora / RHEL 为 "<code>"/etc/sysconfig/web-search-mcp"</code>"。格式为 KEY=value，无需 export。"</li>
+                                <li>"环境配置文件：Debian / Ubuntu 为 "<code>"/etc/default/web-search-mcp"</code>"；Fedora / RHEL 为 "<code>"/etc/sysconfig/web-search-mcp"</code>"。格式为 KEY=value，无需 export。修改后在升级或重装时均会保留（RPM 新版默认值另存为 .rpmnew）。"</li>
+                                <li>"自定义 unit 参数（如额外环境变量或资源限制）请用 "<code>"sudo systemctl edit web-search-mcp"</code>" 添加 drop-in，不要直接改 "<code>"/lib/systemd/system/"</code>" 下的包内 unit，以免升级时被替换。"</li>
                                 <li>"服务托管：.deb 安装后自动拉起服务；.rpm 遵循 RHEL/Fedora 惯例只注册 unit，需手动 enable 启动。"</li>
                                 <li>"安全加固：unit 已启用 DynamicUser、ProtectSystem=strict、空 CapabilityBoundingSet，因此不能直接绑定 1024 以下端口（公网 443 交给 Nginx / Caddy 转发）。"</li>
                             </ul>
@@ -283,7 +284,7 @@ fn DeploySection() -> impl IntoView {
                             />
                             <ul class="guide-list guide-plain-list">
                                 <li>"install.sh 只写文件，不会自动启动服务。完成后执行 "<code>"sudo systemctl daemon-reload && sudo systemctl enable --now web-search-mcp"</code>"。"</li>
-                                <li>"环境文件写入 "<code>"/etc/web-search-mcp/web-search-mcp.env"</code>"，若已存在则保留原配置不覆盖。"</li>
+                                <li>"环境文件写入 "<code>"/etc/web-search-mcp/web-search-mcp.env"</code>"，若已存在则保留原配置不覆盖。unit 若被本地改过也不会直接覆盖，新默认 unit 会另存为 "<code>.new</code>" 供对比合并。"</li>
                                 <li>"支持 "<code>"--prefix /opt/wsm"</code>" 自定义安装前缀，unit 中的 ExecStart 路径会自动同步改写。"</li>
                             </ul>
                         </div>

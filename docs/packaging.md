@@ -39,9 +39,9 @@ How each format uses them (no heredoc copies inside scripts):
 
 | Format | Unit handling | Env file handling |
 |---|---|---|
-| RPM | `render_unit` (`awk` via `ENVIRON`) replaces only `ExecStart=` and `EnvironmentFile=` lines from the canonical file, preserving all other lines and comments, then asserts line-count equality and exact directive presence. | Byte-identical copy to `/etc/sysconfig/web-search-mcp` (`%config(noreplace)`). |
-| DEB | Same `render_unit` mechanism. | Byte-identical copy to `/etc/default/web-search-mcp` (dpkg conffile). |
-| tar.xz | **Copied verbatim** from canonical file (defaults already match `/usr/local`); `install.sh` inside the archive rewrites `ExecStart=` at install time if `--prefix` is non-default. | Byte-identical copy to `config/web-search-mcp.env.example`; `install.sh` installs it to `/etc/web-search-mcp/web-search-mcp.env` only if absent. |
+| RPM | `render_unit` (`awk` via `ENVIRON`) replaces only `ExecStart=` and `EnvironmentFile=` lines from the canonical file, preserving all other lines and comments, then asserts line-count equality and exact directive presence. | Byte-identical copy to `/etc/sysconfig/web-search-mcp` (`%config(noreplace)` — local edits kept on upgrade, new defaults written as `.rpmnew`). |
+| DEB | Same `render_unit` mechanism. | Byte-identical copy to `/usr/share/web-search-mcp/web-search-mcp.env`; `postinst` copies it to `/etc/default/web-search-mcp` **only if absent** (deliberately **not** a dpkg conffile — see DEB section below). |
+| tar.xz | **Copied verbatim** from canonical file (defaults already match `/usr/local`); `install.sh` inside the archive rewrites `ExecStart=` at install time if `--prefix` is non-default, and updates `/etc/systemd/system/web-search-mcp.service` only if unmodified (otherwise saves `<unit>.new`). | Byte-identical copy to `config/web-search-mcp.env.example`; `install.sh` installs it to `/etc/web-search-mcp/web-search-mcp.env` only if absent. |
 
 `render_unit` uses `awk` with `ENVIRON` rather than `sed` so paths containing
 `&`, `|` or `/` are never treated as replacement pattern syntax.
@@ -184,7 +184,12 @@ docker run --rm -e WSM_LISTEN=0.0.0.0:8080 -e WSM_ALLOWED_HOSTS=mcp.example.com 
 - `%{_bindir}/web-search-mcp` (`/usr/bin/web-search-mcp`, 0755, `root:root`)
 - `%{_unitdir}/web-search-mcp.service` (`/usr/lib/systemd/system/...`, 0644; falls
   back to `/usr/lib/systemd/system` when `_unitdir` macro is undefined)
-- `%attr(0644,root,root) %config(noreplace) %{_sysconfdir}/sysconfig/web-search-mcp`
+- `%attr(0644,root,root) %config(noreplace) %{_sysconfdir}/sysconfig/web-search-mcp` —
+  rpm preserves an admin-modified env file on upgrade (writing the new default
+  alongside it as `.rpmnew`), and updates it normally when unmodified. Unit
+  files intentionally stay non-`%config` vendor files: local unit overrides
+  belong in systemd drop-ins (`systemctl edit web-search-mcp`, written under
+  `/etc/systemd/system/web-search-mcp.service.d/`), which rpm never touches.
 - `%doc` `README.md` and `LICENSE` under `%{_defaultdocdir}/web-search-mcp/`
 - Metadata: `License: AGPL-3.0-only`, `Release: %{release_num}` (passed via
   `--define`, default `1`, no automatic `.dist` suffix — script renames/copies the
@@ -220,9 +225,22 @@ Build in private `$TOPDIR` inside `mktemp -d`: never touches `~/rpmbuild`, no
 
 - `usr/bin/web-search-mcp` (0755)
 - `lib/systemd/system/web-search-mcp.service` (0644, Debian convention path)
-- `etc/default/web-search-mcp` (0644) — dpkg automatically treats files under
-  `/etc` as conffiles, so no `DEBIAN/conffiles` file is emitted (edits preserved
-  across upgrades).
+- `usr/share/web-search-mcp/web-search-mcp.env` (0644) — canonical env template.
+- `/etc/default/web-search-mcp` (0644) is **not** shipped in the data archive and
+  is **not** a dpkg conffile. A conffile under `/etc` causes interactive
+  conffile prompts whenever the packaged template changes and can still be
+  replaced under `--force-confnew` / noninteractive dpkg options. Instead,
+  `postinst` copies the `/usr/share` template to `/etc/default/web-search-mcp`
+  only when the file does not already exist:
+  - admin edits are never overwritten on upgrade (even with `--force-confnew`),
+    and `apt`/`dpkg` never prompt about conffiles;
+  - the file survives `remove` (and `remove` + `install`) and is deleted on
+    `purge` (both by dpkg for legacy tracked conffiles and by `postrm`);
+  - upgrading from an older package that shipped it as a conffile leaves the
+    existing `/etc/default/web-search-mcp` in place (dpkg does not auto-remove
+    dropped conffiles without an explicit removal flag), and `postinst` skips
+    recreating it because it already exists;
+  - no `DEBIAN/conffiles` file is needed.
 - `usr/share/doc/web-search-mcp/README.md` and
   `usr/share/doc/web-search-mcp/copyright` — machine-readable copyright format
   embedding the full `LICENSE` text (Debian's `common-licenses` does not ship an
@@ -243,16 +261,27 @@ Use `deb-systemd-helper` and `deb-systemd-invoke` (shipped in the `dpkg` package
 all supported Debian/Ubuntu systems). Service failures are tolerated (`|| true`)
 so chroot installs or busy ports never abort `dpkg`:
 
-- `postinst` on `configure`: unmask; if `deb-systemd-helper was-enabled` (which
-  checks recorded statefile links on disk and is true on first install), `enable`,
-  else `update-state` (respects an administrator's prior `disable`). When systemd
-  is running (`/run/systemd/system` present): `daemon-reload`, then start on fresh
-  install (`$2` empty) or `try-restart` on upgrade (`$2` non-empty).
+- `postinst` on `configure`: first installs `/etc/default/web-search-mcp` from
+  `/usr/share/web-search-mcp/web-search-mcp.env` if (and only if) it does not
+  already exist (honoring `DPKG_ROOT` for staged/offline installs), then unmask;
+  if `deb-systemd-helper was-enabled` (which checks recorded statefile links on
+  disk and is true on first install), `enable`, else `update-state` (respects an
+  administrator's prior `disable`). When systemd is running
+  (`/run/systemd/system` present): `daemon-reload`, then start on fresh install
+  (`$2` empty) or `try-restart` on upgrade (`$2` non-empty).
 - `prerm` on `remove`: `deb-systemd-invoke stop`. Upgrades leave the process
   running until `postinst` performs `try-restart`.
-- `postrm`: on `purge` runs `deb-systemd-helper purge` and `unmask`; on
+- `postrm`: on `purge` removes `/etc/default/web-search-mcp` and runs
+  `deb-systemd-helper purge` and `unmask`; on
   `remove|purge|upgrade|abort-install|disappear` runs `daemon-reload` when systemd
   is present.
+
+Local systemd unit customizations (extra `Environment=`, resource limits,
+sandbox changes) should be made via drop-ins (`sudo systemctl edit
+web-search-mcp`), not by editing `/lib/systemd/system/web-search-mcp.service`,
+which is a vendor-managed unit file replaced on package upgrades. Drop-ins under
+`/etc/systemd/system/web-search-mcp.service.d/` survive DEB, RPM and tar.xz
+upgrades.
 
 ### Options specific to DEB
 
@@ -316,7 +345,14 @@ Paths written (under `<destdir>`):
   up by systemd on all distros without colliding with rpm/deb paths in
   `/usr/lib` or `/lib`). The `ExecStart=` line is rewritten with `awk` (via
   `ENVIRON`, safe against regex metacharacters like `&`, `|`, `/`) to
-  `<prefix>/bin/web-search-mcp` so non-default prefixes work.
+  `<prefix>/bin/web-search-mcp` so non-default prefixes work. On reinstall or
+  upgrade `install.sh` renders the new unit to a temp file and compares the
+  existing unit against the template with its current `ExecStart=` (so a prefix
+  change alone is not treated as a local edit):
+  - if unchanged by the admin (or absent), it installs the updated unit normally;
+  - if locally modified, it leaves the existing unit untouched and writes the new
+    default to `/etc/systemd/system/web-search-mcp.service.new` (with a printed
+    notice) for manual review/merging.
 - `/etc/web-search-mcp/web-search-mcp.env` (`0644`, copied from
   `config/web-search-mcp.env.example` **only if the destination does not already
   exist** — existing admin configuration is never overwritten; a notice is printed).
@@ -453,7 +489,10 @@ ELF fixture):
   root).
 - Builds real `.deb` (`dpkg-deb`), `.rpm` (`rpmbuild`, after `apt-get install rpm`)
   and `.tar.xz` archives and asserts package metadata, file paths and `install.sh`
-  staged installation results.
+  staged installation results, including config-preservation behavior (DEB
+  `postinst` creates `/etc/default/web-search-mcp` only when absent, `remove`
+  keeps it and `purge` removes it; RPM env is a config file; `install.sh` keeps
+  modified env/unit files and only updates unmodified units in place).
 
 The `packaging smoke (windows)` job (`packaging-windows` in `ci.yml`) runs on
 `windows-latest` under `msys2 {0}` (UCRT64) with no Rust build. It checks all

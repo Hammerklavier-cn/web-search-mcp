@@ -135,14 +135,39 @@ jobs:
           DEB=$(ls "$WORK/deb"/web-search-mcp_*_amd64.deb)
           dpkg-deb -f "$DEB" Package Architecture | grep -q 'web-search-mcp'
           dpkg-deb -x "$DEB" "$WORK/deb-root"
+          dpkg-deb -e "$DEB" "$WORK/deb-ctrl"
           test -x "$WORK/deb-root/usr/bin/web-search-mcp"
           verify_unit "$WORK/deb-root/lib/systemd/system/web-search-mcp.service" /usr/bin/web-search-mcp
+
+          # Env config is postinst-managed (not a dpkg conffile) and kept on upgrades
+          test ! -e "$WORK/deb-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-ctrl/conffiles"
+          test -f "$WORK/deb-root/usr/share/web-search-mcp/web-search-mcp.env"
+          mkdir -p "$WORK/stub-bin" "$WORK/deb-cfg-root"
+          printf '#!/bin/sh\nexit 0\n' > "$WORK/stub-bin/systemctl"
+          chmod 0755 "$WORK/stub-bin/systemctl"
+          cp -r "$WORK/deb-root/usr" "$WORK/deb-cfg-root/"
+          run_deb_script() {
+            PATH="$WORK/stub-bin:$PATH" DPKG_ROOT="$WORK/deb-cfg-root" \
+              DPKG_MAINTSCRIPT_PACKAGE=web-search-mcp sh "$WORK/deb-ctrl/$1" "${@:2}"
+          }
+          run_deb_script postinst configure ""
+          test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          sed -i 's/^WSM_LISTEN=.*/WSM_LISTEN=127.0.0.1:19090/' \
+            "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script postinst configure 0.1.0-1
+          grep -qx 'WSM_LISTEN=127.0.0.1:19090' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script postrm remove
+          test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script postrm purge
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
 
           # RPM
           scripts/build-rpm.sh --binary "$WORK/web-search-mcp" -o "$WORK/rpm"
           RPMF=$(ls "$WORK/rpm"/web-search-mcp-*-*.x86_64.rpm)
           test "$(rpm -qp --qf '%{NAME} %{ARCH}\n' "$RPMF")" = "web-search-mcp x86_64"
           rpm -qpl "$RPMF" | grep -qx '/etc/sysconfig/web-search-mcp'
+          rpm -qpc "$RPMF" | grep -qx '/etc/sysconfig/web-search-mcp'
           rpm -qpl "$RPMF" | grep -qx '/usr/lib/systemd/system/web-search-mcp.service'
           mkdir -p "$WORK/rpm-root"
           rpm2cpio "$RPMF" | (cd "$WORK/rpm-root" && cpio -idm --quiet)
@@ -161,6 +186,22 @@ jobs:
           DESTDIR="$WORK/stage-root" bash "$WORK/txz-x/$TOP/install.sh" >/dev/null
           test -x "$WORK/stage-root/usr/local/bin/web-search-mcp"
           verify_unit "$WORK/stage-root/etc/systemd/system/web-search-mcp.service" /usr/local/bin/web-search-mcp
+
+          # Unmodified unit updates in place (including prefix changes), env stays untouched
+          echo 'WSM_LISTEN=127.0.0.1:19092' >> "$WORK/stage-root/etc/web-search-mcp/web-search-mcp.env"
+          DESTDIR="$WORK/stage-root" bash "$WORK/txz-x/$TOP/install.sh" --prefix /opt/wsm >/dev/null
+          grep -q '^ExecStart=/opt/wsm/bin/web-search-mcp$' "$WORK/stage-root/etc/systemd/system/web-search-mcp.service"
+          test ! -e "$WORK/stage-root/etc/systemd/system/web-search-mcp.service.new"
+          grep -qx 'WSM_LISTEN=127.0.0.1:19092' "$WORK/stage-root/etc/web-search-mcp/web-search-mcp.env"
+
+          # Locally modified unit and env file are never overwritten on re-install
+          echo '# local admin unit tweak' >> "$WORK/stage-root/etc/systemd/system/web-search-mcp.service"
+          DESTDIR="$WORK/stage-root" bash "$WORK/txz-x/$TOP/install.sh" >/dev/null
+          grep -q '^# local admin unit tweak$' "$WORK/stage-root/etc/systemd/system/web-search-mcp.service"
+          grep -q '^ExecStart=/opt/wsm/bin/web-search-mcp$' "$WORK/stage-root/etc/systemd/system/web-search-mcp.service"
+          test -f "$WORK/stage-root/etc/systemd/system/web-search-mcp.service.new"
+          grep -q '^ExecStart=/usr/local/bin/web-search-mcp$' "$WORK/stage-root/etc/systemd/system/web-search-mcp.service.new"
+          grep -qx 'WSM_LISTEN=127.0.0.1:19092' "$WORK/stage-root/etc/web-search-mcp/web-search-mcp.env"
           echo "All packaging smoke checks passed."
 
   packaging-windows:

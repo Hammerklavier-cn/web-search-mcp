@@ -36,8 +36,9 @@ usage() {
 Usage: $PROG [OPTIONS]
 
 Build a Debian/Ubuntu .deb package for $PACKAGE_NAME. The package installs
-/usr/bin/$PACKAGE_NAME, a systemd service, and configuration in
-/etc/default/$PACKAGE_NAME.
+/usr/bin/$PACKAGE_NAME, a systemd service, and a default environment file in
+/etc/default/$PACKAGE_NAME (created only if absent; never overwritten on
+upgrade).
 
 Options:
   --binary <path>          Package an existing Linux ELF binary and skip cargo.
@@ -80,7 +81,13 @@ Notes:
   - On a fresh install with systemd running, postinst enables and starts the
     service. Upgrades enable/update the unit and try-restart it if it is
     running. Removing the package stops the service; purging cleans up
-    enablement state. Service start failures never abort dpkg installation.
+    enablement state and /etc/default/$PACKAGE_NAME. Service start failures
+    never abort dpkg installation.
+  - /etc/default/$PACKAGE_NAME is NOT a dpkg conffile: the template is shipped
+    in /usr/share/$PACKAGE_NAME/$PACKAGE_NAME.env and postinst copies it to
+    /etc/default only when the file does not already exist. Administrator
+    edits are therefore never overwritten or subject to conffile prompts.
+    Local unit tweaks belong in systemd drop-ins (systemctl edit $PACKAGE_NAME).
   - HTTP mode is multi-tenant: clients pass API keys per request via
     "Authorization: Bearer <key>". No API key is stored in
     /etc/default/$PACKAGE_NAME.
@@ -532,8 +539,8 @@ for _dir in \
     DEBIAN \
     usr usr/bin \
     usr/share usr/share/doc "usr/share/doc/$PACKAGE_NAME" \
-    lib lib/systemd lib/systemd/system \
-    etc etc/default; do
+    "usr/share/$PACKAGE_NAME" \
+    lib lib/systemd lib/systemd/system; do
     install -d -m 0755 -- "$PKG_DIR/$_dir"
 done
 
@@ -578,6 +585,18 @@ set -e
 UNIT=web-search-mcp.service
 
 if [ "${1:-}" = "configure" ]; then
+    # Install default environment settings only when absent. The file is not
+    # a dpkg conffile, so upgrades and --force-confnew never overwrite local
+    # settings and dpkg never prompts about conffiles. DPKG_ROOT is honored
+    # for staged/offline installs (empty during normal installs).
+    ROOT="${DPKG_ROOT:-}"
+    ENV_FILE="$ROOT/etc/default/web-search-mcp"
+    ENV_TEMPLATE="$ROOT/usr/share/web-search-mcp/web-search-mcp.env"
+    if [ ! -e "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && [ -f "$ENV_TEMPLATE" ]; then
+        mkdir -p "$ROOT/etc/default"
+        install -m 0644 "$ENV_TEMPLATE" "$ENV_FILE"
+    fi
+
     # Enable the unit on fresh installs and keep it enabled on upgrades,
     # while respecting an explicit administrator disable (was-enabled).
     # deb-systemd-helper also works when systemd is not running.
@@ -635,9 +654,11 @@ set -e
 
 UNIT=web-search-mcp.service
 
-# Drop enablement state and symlinks on purge so a later reinstall is clean.
+# Drop enablement state and local config on purge so a later reinstall is clean.
+# Keep /etc/default/web-search-mcp on plain remove (Debian policy 10.7.3).
 case "${1:-}" in
     purge)
+        rm -f "${DPKG_ROOT:-}/etc/default/web-search-mcp"
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper purge "$UNIT" >/dev/null 2>&1 || true
             deb-systemd-helper unmask "$UNIT" >/dev/null 2>&1 || true
@@ -681,9 +702,9 @@ render_unit() {
 render_unit "$UNIT_TEMPLATE" "$PKG_DIR/lib/systemd/system/web-search-mcp.service" \
     "/usr/bin/web-search-mcp" "-/etc/default/web-search-mcp"
 
-# /etc/default file from canonical template (dpkg automatically treats files
-# under /etc as conffiles, so no DEBIAN/conffiles file is needed).
-install -m 0644 -- "$ENV_TEMPLATE" "$PKG_DIR/etc/default/web-search-mcp"
+# Canonical env template lives under /usr/share (not /etc) so dpkg does not
+# treat it as a conffile; postinst copies it to /etc/default only if absent.
+install -m 0644 -- "$ENV_TEMPLATE" "$PKG_DIR/usr/share/$PACKAGE_NAME/$PACKAGE_NAME.env"
 
 # Binary, README, and machine-readable copyright with the full AGPL-3.0 text.
 install -m 0755 -- "$BINARY" "$PKG_DIR/usr/bin/$PACKAGE_NAME"
