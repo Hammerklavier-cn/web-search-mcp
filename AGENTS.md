@@ -320,15 +320,21 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   - Tag version must match `Cargo.toml` version (`clap` prints `CARGO_PKG_VERSION`).
   - Linux matrix: `ubuntu-22.04` (amd64) and `ubuntu-22.04-arm` (arm64) on `*-gnu`
     and `*-musl` targets; amd64 has baseline + `x86-64-v3` + `x86-64-v4`
-    (`-C target-cpu=...`). Musl uses `musl-tools` (`musl-gcc` linker) +
-    `-C link-arg=-static` and asserts no ELF `INTERP`. Variant distinctiveness in
-    deb/rpm metadata comes from `--revision "1+<pkg_rel>"` (`+`/`.` separators,
-    no `-`/`_`) and `--release "1.<pkg_rel>"` — keep inside each script's regex.
+    (`-C target-cpu=...`). Musl uses **rustc's self-contained musl** (default
+    `cc` linker driver, **no** `musl-gcc` override, **no** `-C link-arg=-static`)
+    and asserts no ELF `INTERP` and no `DT_NEEDED`. Never combine system
+    `musl-gcc` + `-C link-arg=-static`: `musl-gcc.specs` picks dynamic `Scrt1.o`
+    instead of `rcrt1.o` under `-static`, producing an `EXEC` that segfaults on
+    startup (exit 139). Variant distinctiveness in deb/rpm metadata comes from
+    `--revision "1+<pkg_rel>"` (`+`/`.` separators, no `-`/`_`) and
+    `--release "1.<pkg_rel>"` — keep inside each script's regex.
   - Windows matrix: `windows-latest` + `msys2/setup-msys2` (`msystem: UCRT64`,
     `path-type: inherit`, `mingw-w64-ucrt-x86_64-gcc`) and
-    `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=C:/msys64/ucrt64/bin/gcc.exe` for
-    `x86_64-pc-windows-gnu` (UCRT-linked, no MinGW DLLs). Runs `shell: msys2 {0}`;
-    cargo from rustup needs `$HOME/.cargo/bin` on `PATH` inside that shell.
+    `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$(command -v gcc.exe)")"`
+    for `x86_64-pc-windows-gnu` (UCRT-linked, no MinGW DLLs). `setup-msys2`
+    defaults to `release: true` (fresh install in a temp dir, **not** `C:\msys64`),
+    so never hardcode `C:/msys64/...` in `msys2 {0}` steps. Cargo from rustup
+    needs `$HOME/.cargo/bin` on `PATH` inside that shell.
   - Never execute `x86-64-v4` binaries on CI runners without checking CPU flags
     (`avx512f`/`bw`/`dq`/`vl` on Linux; Windows v3/v4 only checked, not executed).
   - Docker publish targets GHCR (`ghcr.io/<owner-lowercased>/web-search-mcp`)

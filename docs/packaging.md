@@ -348,7 +348,7 @@ On Windows build in an MSYS2 **UCRT64** environment (`msystem: UCRT64` via
 `msys2/setup-msys2`) with `mingw-w64-ucrt-x86_64-gcc` installed and:
 
 ```bash
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER='C:/msys64/ucrt64/bin/gcc.exe'
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$(command -v gcc.exe)")"
 cargo build --release --locked --target x86_64-pc-windows-gnu
 scripts/build-windows-tar-xz.sh --binary target/x86_64-pc-windows-gnu/release/web-search-mcp.exe
 ```
@@ -359,6 +359,16 @@ Universal C Runtime (`api-ms-win-crt-*`, in-box on Windows 10+) rather than lega
 Verify imports with `objdump -p web-search-mcp.exe | grep 'DLL Name'`. CI's
 `release-windows` job asserts none of `msvcrt.dll`, `libgcc_s`, `libwinpthread`
 or `libstdc++` appear.
+
+**Note on `msys2/setup-msys2` install path:** the action defaults to `release: true`,
+which installs a **fresh** MSYS2 into a temporary directory (not necessarily
+`C:\msys64`). Inside a `shell: msys2 {0}` step, `/ucrt64/bin` always points at that
+installation's UCRT64 bin, so resolve the linker dynamically instead of hardcoding
+`C:/msys64/...`:
+
+```bash
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$(command -v gcc.exe)")"
+```
 
 ## Prebuilt-binary Docker image (`scripts/Dockerfile.prebuilt`)
 
@@ -479,11 +489,11 @@ ARM64 runners are free):
 | `amd64-gnu` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | system gcc, glibc 2.35 | `-C target-cpu=x86-64` | `.deb`, `.rpm`, `.tar.xz` |
 | `amd64-gnu-v3` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | glibc | `-C target-cpu=x86-64-v3` | `.deb`, `.rpm`, `.tar.xz` |
 | `amd64-gnu-v4` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | glibc | `-C target-cpu=x86-64-v4` | `.deb`, `.rpm`, `.tar.xz` |
-| `amd64-musl` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | `musl-gcc`, static musl | `-C target-cpu=x86-64 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
-| `amd64-musl-v3` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | static musl | `-C target-cpu=x86-64-v3 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
-| `amd64-musl-v4` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | static musl | `-C target-cpu=x86-64-v4 -C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | self-contained musl 1.2.5 + default `cc` | `-C target-cpu=x86-64` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl-v3` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | self-contained musl 1.2.5 + default `cc` | `-C target-cpu=x86-64-v3` | `.deb`, `.rpm`, `.tar.xz` |
+| `amd64-musl-v4` | `ubuntu-22.04` | `x86_64-unknown-linux-musl` | self-contained musl 1.2.5 + default `cc` | `-C target-cpu=x86-64-v4` | `.deb`, `.rpm`, `.tar.xz` |
 | `arm64-gnu` | `ubuntu-22.04-arm` | `aarch64-unknown-linux-gnu` | native gcc, glibc 2.35 | *(default)* | `.deb`, `.rpm`, `.tar.xz` |
-| `arm64-musl` | `ubuntu-22.04-arm` | `aarch64-unknown-linux-musl` | `musl-gcc`, static musl | `-C link-arg=-static` | `.deb`, `.rpm`, `.tar.xz` |
+| `arm64-musl` | `ubuntu-22.04-arm` | `aarch64-unknown-linux-musl` | self-contained musl 1.2.5 + default `cc` | *(default)* | `.deb`, `.rpm`, `.tar.xz` |
 | `windows-amd64` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64` | `.tar.xz` |
 | `windows-amd64-v3` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64-v3` | `.tar.xz` |
 | `windows-amd64-v4` | `windows-latest` | `x86_64-pc-windows-gnu` | MSYS2 UCRT64 `gcc.exe` | `-C target-cpu=x86-64-v4` | `.tar.xz` |
@@ -515,8 +525,16 @@ Naming scheme (for version `V`):
 
 Safety and compatibility notes:
 
-- Linux musl builds assert **no `INTERP` program header** (`readelf -l`), so the
-  binary is fully static. Execution smoke tests (`--version`) run only when the
+- Linux musl builds use **rustc's self-contained musl** (bundled musl 1.2.5 libc +
+  `rcrt1.o` startup) with the **default `cc` linker driver** and no extra link
+  flags; they assert **no `INTERP` program header and no `DT_NEEDED` entries**,
+  so the binary is a fully static musl static-PIE executable independent of the
+  distro's musl version. **Do not** override the linker with Ubuntu's system
+  `musl-gcc` or pass `-C link-arg=-static`: `musl-gcc.specs` only selects `rcrt1.o`
+  for `-static-pie`, so `-static` picks dynamic-PIE `Scrt1.o` and produces an
+  `EXEC` binary mixing dynamic CRT with Rust's static-PIE objects, which
+  **segfaults immediately on startup** (verified on `--version`, exit 139).
+  Execution smoke tests (`--version`) run only when the
   runner CPU reports the needed flags in `/proc/cpuinfo` (`avx2` for v3;
   `avx512f` + `avx512bw` + `avx512dq` + `avx512vl` for v4). On Windows,
   `x86-64-v3`/`x86-64-v4` executables are **not** executed during CI because

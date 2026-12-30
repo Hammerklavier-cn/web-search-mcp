@@ -369,7 +369,7 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             libc: musl
-            rustflags: "-C target-cpu=x86-64 -C link-arg=-static"
+            rustflags: "-C target-cpu=x86-64"
             deb_arch: amd64
             rpm_arch: x86_64
             pkg_rel: musl
@@ -378,7 +378,7 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             libc: musl
-            rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-static"
+            rustflags: "-C target-cpu=x86-64-v3"
             deb_arch: amd64
             rpm_arch: x86_64
             pkg_rel: musl.v3
@@ -387,7 +387,7 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             libc: musl
-            rustflags: "-C target-cpu=x86-64-v4 -C link-arg=-static"
+            rustflags: "-C target-cpu=x86-64-v4"
             deb_arch: amd64
             rpm_arch: x86_64
             pkg_rel: musl.v4
@@ -405,7 +405,7 @@ jobs:
             runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-musl
             libc: musl
-            rustflags: "-C link-arg=-static"
+            rustflags: ""
             deb_arch: arm64
             rpm_arch: aarch64
             pkg_rel: musl
@@ -427,16 +427,15 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm xz-utils musl-tools binutils
+          sudo apt-get install -y --no-install-recommends rpm xz-utils binutils
       - name: Build release binary and smoke check
         run: |
           set -euo pipefail
-          case "${{ matrix.target }}" in
-            x86_64-unknown-linux-musl)
-              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
-            aarch64-unknown-linux-musl)
-              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
-          esac
+          # Musl targets use rustc's self-contained musl (libc + rcrt1.o CRT)
+          # with the default 'cc' linker driver. Do NOT override the linker with
+          # system musl-gcc or pass '-C link-arg=-static': external musl-gcc specs
+          # select dynamic-PIE Scrt1.o under -static and mislink Rust's static-PIE
+          # objects into an EXEC binary that segfaults on startup.
 
           cargo build --release --locked --target "${{ matrix.target }}"
           BIN="target/${{ matrix.target }}/release/web-search-mcp"
@@ -446,6 +445,11 @@ jobs:
             phdrs=$(readelf -l "$BIN")
             if grep -q INTERP <<< "$phdrs"; then
               echo "Expected fully static musl binary without an INTERP segment" >&2
+              exit 1
+            fi
+            if readelf -d "$BIN" | grep -q NEEDED; then
+              echo "Expected static musl binary without DT_NEEDED shared libraries" >&2
+              readelf -d "$BIN"
               exit 1
             fi
           fi
@@ -563,7 +567,12 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
           export RUSTC_BOOTSTRAP=1
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER='C:/msys64/ucrt64/bin/gcc.exe'
+          # setup-msys2 defaults to release=true (fresh install into a temp dir),
+          # so MSYS2 is not necessarily at C:\msys64. Resolve UCRT64 gcc.exe
+          # inside the UCRT64 shell instead of hardcoding a path.
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$(command -v gcc.exe)")"
+          test -f "$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"
+          echo "Using GNU linker: $CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"
           export RUSTFLAGS="-C target-cpu=${{ matrix.cpu }}"
 
           cargo build --release --locked --target x86_64-pc-windows-gnu
