@@ -151,7 +151,22 @@ impl UpstreamClient {
         headers: &[(reqwest::header::HeaderName, String)],
         body: &B,
     ) -> Result<R, Error> {
-        self.execute(url, || {
+        self.post_json_headers_policy(url, headers, body, true)
+            .await
+    }
+
+    /// Same as [`Self::post_json_headers`], with control over rate-limit retries.
+    /// When `retry_rate_limit` is false, HTTP 429 (and HTTP 503 quota/QPM-limit
+    /// bodies) are marked non-retryable and returned after a single attempt —
+    /// useful for keyless/shared-IP quotas where retrying cannot succeed.
+    pub async fn post_json_headers_policy<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        url: &str,
+        headers: &[(reqwest::header::HeaderName, String)],
+        body: &B,
+        retry_rate_limit: bool,
+    ) -> Result<R, Error> {
+        self.execute(url, retry_rate_limit, || {
             let mut req = self
                 .http
                 .post(url)
@@ -186,7 +201,20 @@ impl UpstreamClient {
         headers: &[(reqwest::header::HeaderName, String)],
         query: &[(String, String)],
     ) -> Result<R, Error> {
-        self.execute(url, || {
+        self.get_json_headers_policy(url, headers, query, true)
+            .await
+    }
+
+    /// Same as [`Self::get_json_headers`], with control over rate-limit retries.
+    /// See [`Self::post_json_headers_policy`] for `retry_rate_limit = false`.
+    pub async fn get_json_headers_policy<R: DeserializeOwned>(
+        &self,
+        url: &str,
+        headers: &[(reqwest::header::HeaderName, String)],
+        query: &[(String, String)],
+        retry_rate_limit: bool,
+    ) -> Result<R, Error> {
+        self.execute(url, retry_rate_limit, || {
             let mut req = self
                 .http
                 .get(url)
@@ -200,13 +228,21 @@ impl UpstreamClient {
     }
 
     /// Shared retry loop around a closure that builds a fresh request per attempt.
-    async fn execute<R: DeserializeOwned, F>(&self, url: &str, build: F) -> Result<R, Error>
+    async fn execute<R: DeserializeOwned, F>(
+        &self,
+        url: &str,
+        retry_rate_limit: bool,
+        build: F,
+    ) -> Result<R, Error>
     where
         F: Fn() -> reqwest::RequestBuilder,
     {
         let mut attempt: u32 = 0;
         loop {
-            let err = match self.send_once(url, build(), attempt).await {
+            let err = match self
+                .send_once(url, build(), attempt, retry_rate_limit)
+                .await
+            {
                 Ok(resp) => return Ok(resp),
                 Err(err) => err,
             };
@@ -249,6 +285,7 @@ impl UpstreamClient {
         url: &str,
         request: reqwest::RequestBuilder,
         attempt: u32,
+        retry_rate_limit: bool,
     ) -> Result<R, Error> {
         debug!(method = "request", url, attempt, "sending upstream request");
 
@@ -283,12 +320,31 @@ impl UpstreamClient {
                         .map(Duration::from_secs)
                 });
             let bytes = response.bytes().await.map_err(map_reqwest_error)?;
-            return Err(Error::from_upstream(status.as_u16(), retry_after, &bytes));
+            let mut err = Error::from_upstream(status.as_u16(), retry_after, &bytes);
+            if !retry_rate_limit
+                && (status.as_u16() == 429 || is_quota_limit_503(status.as_u16(), &bytes))
+                && let Error::Upstream { retryable, .. } = &mut err
+            {
+                *retryable = Some(false);
+            }
+            return Err(err);
         }
 
         let bytes = response.bytes().await.map_err(map_reqwest_error)?;
         serde_json::from_slice::<R>(&bytes).map_err(|e| Error::Decode(e.to_string()))
     }
+}
+
+/// Some upstreams (e.g. SearXNG-style proxies or community search APIs) signal a
+/// shared QPM/daily quota exhaustion with HTTP 503 rather than 429.
+fn is_quota_limit_503(status: u16, body: &[u8]) -> bool {
+    if status != 503 {
+        return false;
+    }
+    let prefix_len = body.len().min(4096);
+    let text = String::from_utf8_lossy(&body[..prefix_len]).to_lowercase();
+    text.contains("limit")
+        && (text.contains("exceed") || text.contains("quota") || text.contains("qpm"))
 }
 
 fn map_reqwest_error(err: reqwest::Error) -> Error {

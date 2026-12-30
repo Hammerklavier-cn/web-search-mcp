@@ -145,3 +145,68 @@ async fn timeout_maps_to_timeout_error() {
     .unwrap_err();
     assert!(matches!(err, Error::Timeout), "unexpected: {err:?}");
 }
+
+#[tokio::test]
+async fn policy_disables_429_and_quota_503_retries_only() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rate429"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/quota503"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("QPM Limit Exceeded"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/err500"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    let c = client(UpstreamConfig::default());
+    let start = Instant::now();
+    let err429 = c
+        .post_json_headers_policy::<_, Value>(
+            &format!("{}/rate429", server.uri()),
+            &[],
+            &json!({"q": "x"}),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(!err429.is_retryable());
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "Retry-After must not be slept on non-retried 429"
+    );
+
+    let err503 = c
+        .post_json_headers_policy::<_, Value>(
+            &format!("{}/quota503", server.uri()),
+            &[],
+            &json!({}),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(!err503.is_retryable());
+
+    let err500 = c
+        .post_json_headers_policy::<_, Value>(
+            &format!("{}/err500", server.uri()),
+            &[],
+            &json!({}),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err500.is_retryable(),
+        "non-quota 500 still retryable by policy"
+    );
+}
