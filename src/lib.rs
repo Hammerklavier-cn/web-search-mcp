@@ -42,6 +42,8 @@ pub mod tools_searxng;
 pub mod tools_serper;
 #[cfg(feature = "tavily")]
 pub mod tools_tavily;
+#[cfg(feature = "wikipedia")]
+pub mod tools_wikipedia;
 #[cfg(feature = "youcom")]
 pub mod tools_youcom;
 #[cfg(feature = "zhipu")]

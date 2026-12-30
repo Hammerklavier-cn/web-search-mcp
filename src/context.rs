@@ -63,6 +63,9 @@ pub struct AppContext {
     pub searxng_fetch_limiter: RateLimiter,
     #[cfg(feature = "searxng")]
     pub searxng: crate::provider::searxng::SearxngProvider,
+    pub wikipedia_search_limiter: RateLimiter,
+    #[cfg(feature = "wikipedia")]
+    pub wikipedia: crate::provider::wikipedia::WikipediaProvider,
     #[cfg(feature = "deepseek")]
     pub deepseek: crate::provider::deepseek::DeepSeekProvider,
     #[cfg(feature = "brave")]
@@ -159,6 +162,17 @@ impl AppContext {
             searxng: crate::provider::searxng::SearxngProvider::new(
                 upstream.clone(),
                 cfg.searxng_base_url.clone(),
+            ),
+            wikipedia_search_limiter: RateLimiter::new(
+                cfg.wikipedia_search_qps,
+                cfg.wikipedia_search_qps,
+            ),
+            #[cfg(feature = "wikipedia")]
+            wikipedia: crate::provider::wikipedia::WikipediaProvider::new(
+                upstream.clone(),
+                cfg.wikipedia_base_url.clone(),
+                cfg.wikipedia_lang.clone(),
+                cfg.wikipedia_user_agent.clone(),
             ),
             cache: Cache::new(&cfg.cache),
             #[cfg(feature = "deepseek")]

@@ -22,6 +22,7 @@ default = [
     "linkup",
     "jina",
     "searxng",
+    "wikipedia",
     "http",
     "stdio",
     "web",
@@ -40,6 +41,7 @@ youcom = []
 linkup = []
 jina = []
 searxng = []
+wikipedia = []
 # Transports
 http = ["dep:axum", "dep:tower-http", "rmcp/transport-streamable-http-server"]
 stdio = ["rmcp/transport-io"]

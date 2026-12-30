@@ -18,6 +18,7 @@ pub mod linkup;
 pub mod searxng;
 pub mod serper;
 pub mod tavily;
+pub mod wikipedia;
 pub mod youcom;
 pub mod zhipu;
 
@@ -369,6 +370,16 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             key_env: "SEARXNG_API_KEY",
             auth_label: "可选（无需 Key）",
             description: "自托管 SearXNG 元搜索，无需 API Key 也可调用。",
+        },
+        #[cfg(feature = "wikipedia")]
+        ProviderMeta {
+            id: "wikipedia",
+            display_name: "Wikipedia",
+            path: "/wikipedia",
+            tools: &["web_search"],
+            key_env: "",
+            auth_label: "无需 Key",
+            description: "维基百科官方 MediaWiki REST API，多语言维基百科条目检索，支持 lang 参数。",
         },
     ]
 }

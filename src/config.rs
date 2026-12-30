@@ -36,6 +36,7 @@ pub enum ProviderKind {
     Linkup,
     Jina,
     Searxng,
+    Wikipedia,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -281,6 +282,36 @@ pub struct Cli {
     #[arg(long, env = "WSM_SEARXNG_FETCH_QPS", default_value_t = 25)]
     pub searxng_fetch_qps: u32,
 
+    /// Wikipedia API base URL (supports a `{lang}` placeholder).
+    #[arg(
+        long,
+        env = "WIKIPEDIA_BASE_URL",
+        default_value = "https://{lang}.wikipedia.org"
+    )]
+    pub wikipedia_base_url: String,
+
+    /// Default Wikipedia language code (e.g. `en`, `zh`, `simple`).
+    #[arg(long, env = "WIKIPEDIA_LANG", default_value = "en")]
+    pub wikipedia_lang: String,
+
+    /// User-Agent header sent to the MediaWiki API (Wikimedia requests a
+    /// descriptive UA).
+    #[arg(
+        long,
+        env = "WIKIPEDIA_USER_AGENT",
+        default_value = concat!(
+            "web-search-mcp/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/Hammerklavier-cn/web-search-mcp)"
+        )
+    )]
+    pub wikipedia_user_agent: String,
+
+    /// Local per-key Wikipedia search QPS guard (Wikimedia asks clients to be
+    /// polite; default 2).
+    #[arg(long, env = "WSM_WIKIPEDIA_SEARCH_QPS", default_value_t = 2)]
+    pub wikipedia_search_qps: u32,
+
     /// Jina Search base URL (s.jina.ai); JINA_BASE_URL covers r.jina.ai fetch.
     #[arg(
         long,
@@ -403,6 +434,10 @@ pub struct AppConfig {
     pub searxng_base_url: String,
     pub searxng_search_qps: u32,
     pub searxng_fetch_qps: u32,
+    pub wikipedia_base_url: String,
+    pub wikipedia_lang: String,
+    pub wikipedia_user_agent: String,
+    pub wikipedia_search_qps: u32,
     pub jina_search_base_url: String,
     pub upstream: UpstreamConfig,
     pub cache: CacheConfig,
@@ -455,6 +490,10 @@ impl AppConfig {
             searxng_base_url: cli.searxng_base_url.trim_end_matches('/').to_string(),
             searxng_search_qps: cli.searxng_search_qps,
             searxng_fetch_qps: cli.searxng_fetch_qps,
+            wikipedia_base_url: cli.wikipedia_base_url.trim_end_matches('/').to_string(),
+            wikipedia_lang: cli.wikipedia_lang.clone(),
+            wikipedia_user_agent: cli.wikipedia_user_agent.clone(),
+            wikipedia_search_qps: cli.wikipedia_search_qps,
             jina_search_base_url: cli.jina_search_base_url.trim_end_matches('/').to_string(),
             upstream: UpstreamConfig {
                 request_timeout: Duration::from_secs(cli.request_timeout_secs),
