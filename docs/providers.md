@@ -25,7 +25,7 @@ All tool handlers return **structured results**: JSON serialized into
 | `/zhipu` | `zhipu` | web_search | `Bearer` | 1–50（搜狗 10–50 步长10） |
 | `/serper` | `serper` | web_search, image_search（文生图） | `X-API-KEY` | 1–50 |
 | `/youcom` | `youcom` | web_search | `X-API-Key` | 1–100 |
-| `/linkup` | `linkup` | web_search | `Bearer` | 1–20 |
+| `/linkup` | `linkup` | web_search, web_fetch | `Bearer` | 1–20 |
 | `/jina` | `jina` | web_search, web_fetch | `Bearer` | 1–20 |
 | `/searxng` | `searxng` | web_search | 可选 `Bearer` / 无认证头 | 1–50（本地截断） |
 | `/staan` | `staan` | web_search | `Authorization: Bearer` | 1–10（每页固定 10，本地截断） |
@@ -577,9 +577,9 @@ Feature flag：`youcom`。上游 Base URL 默认 `https://ydc-index.io`（`YOUCO
 
 ## Linkup（`POST /linkup`，stdio `--provider linkup`）
 
-Feature flag：`linkup`。上游 Base URL 默认 `https://api.linkup.so`（`LINKUP_BASE_URL` 覆盖）。上游端点 `POST {base}/v1/search`，`Authorization: Bearer` 转发。`/linkup` 仅暴露 **`web_search`**。
+Feature flag：`linkup`。上游 Base URL 默认 `https://api.linkup.so`（`LINKUP_BASE_URL` 覆盖）。上游端点 `POST {base}/v1/search` 与 `POST {base}/v1/fetch`，`Authorization: Bearer` 转发。`/linkup` 暴露 **`web_search`** 与 **`web_fetch`**。
 
-- 环境变量：`LINKUP_API_KEY`（stdio）、`LINKUP_BASE_URL`、`WSM_LINKUP_SEARCH_QPS`（本地默认 `20`；Linkup 官方文档默认组织限额约 10 QPS，如遇到 429 可将该环境变量调为 `10`）。
+- 环境变量：`LINKUP_API_KEY`（stdio）、`LINKUP_BASE_URL`、`WSM_LINKUP_SEARCH_QPS`（本地默认 `20`；Linkup 官方文档默认组织限额约 10 QPS，如遇到 429 可将该环境变量调为 `10`）、`WSM_LINKUP_FETCH_QPS`（本地默认 `25`）。
 
 ### `web_search` 参数
 
@@ -593,10 +593,29 @@ Feature flag：`linkup`。上游 Base URL 默认 `https://api.linkup.so`（`LINK
 | `include_domains` | string[] | — | 仅搜索这些裸域名，最多 100 条；不含 scheme/路径/空白。 |
 | `exclude_domains` | string[] | — | 排除裸域名；格式同上。 |
 | `max_tokens_per_snippet` | integer | — | 每条 snippet 的近似 token 上限（正整数 ≥1）。 |
-| `need_content` | boolean | `false` | 为 `true` 时把 Linkup `content` 同时写入结果 `content` 字段；`summary` 始终包含完整 `content`。 |
+| `need_content` | boolean | `false` | 为 `true` 时把 Linkup `content` 同时写入结果 `content` 字段；`summary` 始终包含完整 `content`。抓取整页全文请用 `web_fetch`。 |
 | `use_cache` | boolean | — | 单请求缓存控制。 |
 
 固定发送上游字段：`outputType: "searchResults"`、`includeImages: false`。
+
+### `web_fetch` 参数
+
+上游稳定端点 `POST {base}/v1/fetch`（正式非 beta 接口），请求体只发送以下字段（其余可选字段如 `extractImages`、`includeRawContent`、`includeRawHtml`、`instructions`、`schema` 不暴露）：
+
+| 字段 | 类型 | 默认值 | 说明 / 限制 |
+|---|---|---|---|
+| `url` | string | 必填 | HTTP/HTTPS 网页 URL，带 host，不含用户名密码，≤ 8,192 字符（映射上游 `url`）。 |
+| `render_js` | boolean | `false` | 是否先用 JavaScript 渲染页面再抽取 Markdown（映射上游 `renderJs`）。 |
+| `mode` | string | `standard` | `standard` 或 `pro`（难抓页面成功率更高）；其他值本地返回 `InvalidParam`（映射上游 `mode`）。 |
+| `use_cache` | boolean | — | 单请求缓存控制。 |
+
+结果映射与行为：
+
+- 上游响应 `{"markdown": "...", "favicon": "..."}`（必填 `markdown`；可选 `rawContent`/`images`/`contentType`/`data`；**无 `title` 字段**）。
+- `content` ← `markdown`（完整清洗后的网页 Markdown 正文）；响应缺失 `markdown` 时容错为空字符串。
+- `title` 恒为空字符串 `""`。
+- 本地 QPS 使用独立抓取桶 `WSM_LINKUP_FETCH_QPS`（默认 `25`），与搜索桶隔离；缓存 provider 名为 `"linkup"`，缓存指纹 `params_fingerprint(&(&req, &opts))` 包含 `render_js`/`mode`，避免不同选项串缓存；仅非空 `content` 写入缓存。
+- 与搜索共用 `UpstreamClient` 默认重试策略：`408/429/5xx`/超时/传输错误自动重试，`400/401/402` 及其他 4xx 不重试。
 
 ### 结果映射
 

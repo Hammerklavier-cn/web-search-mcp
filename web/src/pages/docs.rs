@@ -375,6 +375,40 @@ fn tool_docs_for(meta: &ProviderMeta) -> Vec<ToolDoc> {
             .iter()
             .map(StaticToolDoc::to_owned_doc)
             .collect(),
+        "linkup" => vec![
+            generic_tool_doc(meta, "web_search"),
+            ToolDoc {
+                id: "web_fetch".into(),
+                summary: "抓取网页并返回清洗后的 Markdown 正文（写入 content 字段）。Linkup 上游不返回页面标题，因此 title 恒为空字符串。".into(),
+                upstream: "POST {linkup_base}/v1/fetch · 由 LINKUP_BASE_URL 配置 · 鉴权 Bearer".into(),
+                params: vec![
+                    param(
+                        "url",
+                        "string",
+                        "必填",
+                        "要抓取的 HTTP/HTTPS 网页 URL，≤ 8,192 字符，不含用户名密码。",
+                    ),
+                    param(
+                        "render_js",
+                        "boolean",
+                        "false",
+                        "是否先用 JavaScript 渲染页面再抽取 Markdown。",
+                    ),
+                    param(
+                        "mode",
+                        "string",
+                        "standard",
+                        "standard（默认）或 pro（难抓页面成功率更高）。",
+                    ),
+                    param(
+                        "use_cache",
+                        "boolean",
+                        "服务端配置",
+                        "单次请求缓存开关（仅在服务端开启缓存时生效）。",
+                    ),
+                ],
+            },
+        ],
         _ => {
             let ids: Vec<String> = if meta.tools.is_empty() {
                 default_tools_for_id(&meta.id)

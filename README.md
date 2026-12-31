@@ -16,8 +16,10 @@ The server supports **17 providers** (each a Cargo feature and HTTP route):
   (Jina uses `r.jina.ai` Reader and `s.jina.ai` Search). **Tavily and Firecrawl
   also work without an API key** (official Tavily keyless mode and Firecrawl v2
   keyless endpoints, subject to upstream per-IP limits).
-- **Bocha** (`/bocha`, 博查), **Zhipu** (`/zhipu`, 智谱), **You.com** (`/youcom`),
-  **Linkup** (`/linkup`) — web search.
+- **Bocha** (`/bocha`, 博查), **Zhipu** (`/zhipu`, 智谱), **You.com** (`/youcom`) —
+  web search.
+- **Linkup** (`/linkup`) — web search + page fetch (cleaned Markdown via Linkup
+  Fetch; upstream returns no page title, so `title` is empty).
 - **Serper.dev** (`/serper`) — Google web search + text-to-image search (no fetch).
 - **SearXNG** (`/searxng`) — self-hosted metasearch, works without an API key
   (optional Bearer token forwarded for protected instances).
@@ -231,8 +233,8 @@ Common runtime flags (full table in [docs/configuration.md](docs/configuration.m
 | `POST /deepseek` | `Bearer <DeepSeek API key>` | `web_search`, `image_search`, `web_fetch` |
 | `POST /brave` | `Bearer <Brave API key>` | `web_search` |
 | `POST /tavily`, `/firecrawl` | optional (`Bearer <key>` for account quota; omit for official keyless) | `web_search`, `web_fetch` |
-| `POST /kagi`, `/exa`, `/jina` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
-| `POST /bocha`, `/zhipu`, `/youcom`, `/linkup` | `Bearer <provider API key>` | `web_search` |
+| `POST /kagi`, `/exa`, `/jina`, `/linkup` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
+| `POST /bocha`, `/zhipu`, `/youcom` | `Bearer <provider API key>` | `web_search` |
 | `POST /serper` | `Bearer <Serper API key>` | `web_search`, `image_search` (text-to-image) |
 | `POST /staan`, `/ollama` | `Bearer <STAAN / OLLAMA API key>` | Staan: `web_search`; Ollama: `web_search`, `web_fetch` |
 | `POST /searxng` | optional (`Bearer <token>` or none) | `web_search` |

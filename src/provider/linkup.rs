@@ -1,16 +1,16 @@
-//! Linkup search adapter. Linkup implements `SearchProvider` only here;
-//! `/linkup` exposes just `web_search` (Linkup also has a separate Fetch API at
-//! `POST /v1/fetch`, but it is intentionally not wired into this adapter —
-//! `ProviderMeta.tools` for Linkup is `["web_search"]`).
+//! Linkup adapter: implements both `SearchProvider` (`POST {base}/v1/search`)
+//! and `FetchProvider` (`POST {base}/v1/fetch`). `/linkup` exposes
+//! `web_search` and `web_fetch` (`ProviderMeta.tools` is
+//! `["web_search", "web_fetch"]`).
 //!
-//! # API spec (verified against official Linkup docs, retrieved 2026-12-30)
+//! # API spec (verified against official Linkup OpenAPI, retrieved 2026-12-31)
 //!
 //! Sources: <https://docs.linkup.so/pages/documentation/endpoints/search/reference>,
 //! <https://docs.linkup.so/pages/documentation/endpoints/search/overview>,
 //! <https://docs.linkup.so/pages/documentation/platform/errors>,
 //! <https://api.linkup.so/v1/openapi.json>.
 //!
-//! Endpoint: `POST {base}/v1/search` (JSON request body).
+//! ## Search: `POST {base}/v1/search` (JSON request body)
 //!
 //! Headers:
 //! - `Authorization: Bearer <api-key>` (REQUIRED). `UpstreamClient::post_json`
@@ -80,13 +80,52 @@
 //! are not (handled by `Error::is_retryable` + `UpstreamClient`). Rate limit:
 //! 10 QPS per organization (local guard default 20, configurable via
 //! `WSM_LINKUP_SEARCH_QPS`).
+//!
+//! ## Fetch: `POST {base}/v1/fetch` (stable, non-beta endpoint)
+//!
+//! Headers: `Authorization: Bearer <api-key>` plus JSON headers (sent by
+//! `UpstreamClient::post_json`).
+//!
+//! Request body (`FetchInput`):
+//! - `url` (string, REQUIRED): HTTP/HTTPS page URL.
+//! - `renderJs` (bool, default `false`): render the page with JavaScript
+//!   before extracting Markdown. Mapped from `LinkupFetchOptions::render_js`.
+//! - `mode` (enum `"standard"` | `"pro"`, default `"standard"`): `pro` has a
+//!   higher success rate on hard-to-scrape pages. Mapped from
+//!   `LinkupFetchOptions::mode`.
+//! - Other optional upstream fields (`extractImages`, `includeRawContent`,
+//!   deprecated `includeRawHtml`, `instructions`, `schema`) are deliberately
+//!   not exposed.
+//!
+//! Response 200 (`FetchOutput`):
+//! ```json
+//! {
+//!   "markdown": "# Page title ... Cleaned page body ...", // REQUIRED
+//!   "favicon": "https://example.com/favicon.ico"          // REQUIRED
+//!   // optional: rawContent, images, contentType, data
+//! }
+//! ```
+//! Upstream does **not** return a `title` field. Mapping to unified
+//! [`FetchResponse`]:
+//! - `title` <- `""` (always empty string)
+//! - `content` <- `markdown` (full cleaned page Markdown; missing `markdown`
+//!   is tolerated via `#[serde(default)]` and maps to `""`)
+//!
+//! Errors: same envelope/statuses as search (`400` invalid params, `401`
+//! invalid key, `402` x402 payment/quota, `429` rate limit or insufficient
+//! balance). Uses the default `UpstreamClient` retry policy (no special
+//! `retry_rate_limit`). Rate limit: local fetch guard default 25, configurable
+//! via `WSM_LINKUP_FETCH_QPS`.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::credentials::ApiKey;
 use crate::error::Error;
-use crate::provider::{SearchProvider, SearchRequest, SearchResponse, SearchResult};
+use crate::provider::{
+    FetchProvider, FetchRequest, FetchResponse, SearchProvider, SearchRequest, SearchResponse,
+    SearchResult,
+};
 use crate::upstream::UpstreamClient;
 
 /// Depth sent when `LinkupSearchOptions::depth` is `None`.
@@ -125,6 +164,20 @@ struct VendorResult {
         alias = "date"
     )]
     published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VendorFetchResponse {
+    #[serde(default)]
+    markdown: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VendorFetchRequest<'a> {
+    url: &'a str,
+    render_js: bool,
+    mode: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -262,7 +315,32 @@ fn is_date(s: &str) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
-/// Linkup search adapter. Cheap to clone (shared HTTP client).
+/// Linkup-specific fetch options shared by the adapter and `/linkup` tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LinkupFetchOptions {
+    /// Render the page with JavaScript before extracting Markdown (default
+    /// `false`).
+    pub render_js: Option<bool>,
+    /// Fetch mode: `standard` (default) or `pro` (higher success rate on
+    /// hard-to-scrape pages).
+    pub mode: Option<String>,
+}
+
+impl LinkupFetchOptions {
+    /// Validate Linkup fetch options locally, before any HTTP call.
+    pub fn validate(&self) -> Result<(), Error> {
+        if let Some(mode) = &self.mode
+            && !matches!(mode.as_str(), "standard" | "pro")
+        {
+            return Err(Error::InvalidParam(
+                "mode must be one of standard or pro".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Linkup search/fetch adapter. Cheap to clone (shared HTTP client).
 #[derive(Clone)]
 pub struct LinkupProvider {
     client: UpstreamClient,
@@ -280,6 +358,10 @@ impl LinkupProvider {
 
     fn search_url(&self) -> String {
         format!("{}/v1/search", self.base_url)
+    }
+
+    fn fetch_url(&self) -> String {
+        format!("{}/v1/fetch", self.base_url)
     }
 
     /// Search with explicit Linkup options (depth, domain/date filters,
@@ -317,6 +399,31 @@ impl LinkupProvider {
             .filter_map(|r| map_result(r, req.need_content))
             .collect();
         Ok(SearchResponse { results })
+    }
+
+    /// Fetch a page with explicit Linkup options (`render_js`, `mode`).
+    /// Validates the request and options locally before any HTTP work.
+    pub async fn fetch_with_options(
+        &self,
+        key: &ApiKey,
+        req: &FetchRequest,
+        opts: &LinkupFetchOptions,
+    ) -> Result<FetchResponse, Error> {
+        req.validate()?;
+        opts.validate()?;
+
+        let body = VendorFetchRequest {
+            url: &req.url,
+            render_js: opts.render_js.unwrap_or(false),
+            mode: opts.mode.as_deref().unwrap_or("standard"),
+        };
+        let vendor: VendorFetchResponse =
+            self.client.post_json(&self.fetch_url(), key, &body).await?;
+
+        Ok(FetchResponse {
+            title: String::new(),
+            content: vendor.markdown,
+        })
     }
 }
 
@@ -409,6 +516,14 @@ fn site_name_from_url(raw: &str) -> Option<String> {
 impl SearchProvider for LinkupProvider {
     async fn search(&self, key: &ApiKey, req: &SearchRequest) -> Result<SearchResponse, Error> {
         self.search_with_options(key, req, &LinkupSearchOptions::default())
+            .await
+    }
+}
+
+#[async_trait]
+impl FetchProvider for LinkupProvider {
+    async fn fetch(&self, key: &ApiKey, req: &FetchRequest) -> Result<FetchResponse, Error> {
+        self.fetch_with_options(key, req, &LinkupFetchOptions::default())
             .await
     }
 }

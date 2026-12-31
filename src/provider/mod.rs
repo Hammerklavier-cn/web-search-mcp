@@ -349,10 +349,10 @@ pub fn enabled_providers_meta() -> Vec<ProviderMeta> {
             id: "linkup",
             display_name: "Linkup",
             path: "/linkup",
-            tools: &["web_search"],
+            tools: &["web_search", "web_fetch"],
             key_env: "LINKUP_API_KEY",
             auth_label: "Bearer",
-            description: "Linkup 搜索 API，支持返回长正文片段。",
+            description: "Linkup 搜索 API（支持长正文片段与 depth 深度调节）与网页正文抓取（Markdown）。",
         },
         #[cfg(feature = "jina")]
         ProviderMeta {

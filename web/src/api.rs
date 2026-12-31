@@ -312,7 +312,9 @@ pub fn default_display_name(id: &str) -> String {
 pub fn default_tools_for_id(id: &str) -> Vec<String> {
     let names: &[&str] = match id {
         "deepseek" => &["web_search", "image_search", "web_fetch"],
-        "tavily" | "kagi" | "firecrawl" | "exa" | "jina" | "ollama" => &["web_search", "web_fetch"],
+        "tavily" | "kagi" | "firecrawl" | "exa" | "linkup" | "jina" | "ollama" => {
+            &["web_search", "web_fetch"]
+        }
         "serper" => &["web_search", "image_search"],
         _ => &["web_search"],
     };

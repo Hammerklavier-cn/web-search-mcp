@@ -31,7 +31,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     #[cfg(feature = "youcom")]
     ("youcom", &["web_search"]),
     #[cfg(feature = "linkup")]
-    ("linkup", &["web_search"]),
+    ("linkup", &["web_search", "web_fetch"]),
     #[cfg(feature = "jina")]
     ("jina", &["web_search", "web_fetch"]),
     #[cfg(feature = "searxng")]
