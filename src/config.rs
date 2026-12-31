@@ -53,9 +53,15 @@ pub struct Cli {
     #[arg(long, env = "WSM_TRANSPORT", value_enum, default_value = "http")]
     pub transport: Transport,
 
-    /// Listen address (HTTP mode).
-    #[arg(long, env = "WSM_LISTEN", default_value = "127.0.0.1:8080")]
-    pub listen: SocketAddr,
+    /// Listen address(es) (HTTP mode). Comma-separated or repeatable; defaults
+    /// to both IPv4 and IPv6 loopback.
+    #[arg(
+        long,
+        env = "WSM_LISTEN",
+        value_delimiter = ',',
+        default_value = "127.0.0.1:8080,[::1]:8080"
+    )]
+    pub listen: Vec<SocketAddr>,
 
     /// Provider to serve (stdio mode only; HTTP routes by path).
     #[arg(long, env = "WSM_PROVIDER", value_enum, default_value = "deepseek")]
@@ -446,7 +452,7 @@ pub struct Cli {
 /// Resolved, shareable application configuration.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    pub listen: SocketAddr,
+    pub listen: Vec<SocketAddr>,
     pub deepseek_base_url: String,
     pub brave_base_url: String,
     pub tavily_base_url: String,
@@ -509,7 +515,7 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn from_cli(cli: &Cli) -> Self {
         Self {
-            listen: cli.listen,
+            listen: cli.listen.clone(),
             deepseek_base_url: cli.deepseek_base_url.trim_end_matches('/').to_string(),
             brave_base_url: cli.brave_base_url.trim_end_matches('/').to_string(),
             tavily_base_url: cli.tavily_base_url.trim_end_matches('/').to_string(),
@@ -574,5 +580,48 @@ impl AppConfig {
             allowed_hosts: cli.allowed_hosts.clone(),
             web_enabled: cli.web && !cli.no_web,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_listen_is_dual_stack_loopback() {
+        let cli = Cli::parse_from(["web-search-mcp"]);
+        let expected: Vec<SocketAddr> = vec![
+            "127.0.0.1:8080".parse().unwrap(),
+            "[::1]:8080".parse().unwrap(),
+        ];
+        assert_eq!(cli.listen, expected);
+        assert_eq!(AppConfig::from_cli(&cli).listen, expected);
+    }
+
+    #[test]
+    fn listen_accepts_comma_separated_and_repeated_addresses() {
+        let comma = Cli::parse_from(["web-search-mcp", "--listen", "127.0.0.1:9000,[::1]:9000"]);
+        assert_eq!(
+            comma.listen,
+            vec![
+                "127.0.0.1:9000".parse().unwrap(),
+                "[::1]:9000".parse().unwrap()
+            ]
+        );
+
+        let repeated = Cli::parse_from([
+            "web-search-mcp",
+            "--listen",
+            "127.0.0.1:9001",
+            "--listen",
+            "[::1]:9001",
+        ]);
+        assert_eq!(
+            repeated.listen,
+            vec![
+                "127.0.0.1:9001".parse().unwrap(),
+                "[::1]:9001".parse().unwrap()
+            ]
+        );
     }
 }

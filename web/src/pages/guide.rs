@@ -46,7 +46,7 @@ pub fn Guide() -> impl IntoView {
                     // ---------------- 1. Quickstart ----------------
                     <section id="quickstart" class="guide-section">
                         <h2>"3 分钟跑起来"</h2>
-                        <p class="md-muted">"任选一种方式启动，HTTP 模式默认监听 127.0.0.1:8080（Docker 镜像内默认 0.0.0.0:8080）。"</p>
+                        <p class="md-muted">"任选一种方式启动，HTTP 模式默认同时监听 127.0.0.1:8080 与 [::1]:8080（Docker 镜像内默认 0.0.0.0:8080）。"</p>
 
                         <div class="md-card-outlined guide-block-card">
                             <div class="guide-subhead">
@@ -289,7 +289,7 @@ fn DeploySection() -> impl IntoView {
                         <div>
                             <p class="guide-body-text">
                                 "用 "<code>".deb"</code>" 或 "<code>".rpm"</code>" 安装后，二进制位于 "<code>"/usr/bin/web-search-mcp"</code>"，systemd unit 名为 "
-                                <code>"web-search-mcp.service"</code>"，默认只监听回环地址 "<code>"127.0.0.1:8080"</code>"。"
+                                <code>"web-search-mcp.service"</code>"，默认只监听回环地址 "<code>"127.0.0.1:8080"</code>" 与 "<code>"[::1]:8080"</code>"。"
                             </p>
                             <ul class="guide-list guide-plain-list">
                                 <li>"环境配置文件：Debian / Ubuntu 为 "<code>"/etc/default/web-search-mcp"</code>"；Fedora / RHEL 为 "<code>"/etc/sysconfig/web-search-mcp"</code>"。格式为 KEY=value，无需 export。修改后在升级或重装时均会保留（RPM 新版默认值另存为 .rpmnew）。"</li>

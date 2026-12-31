@@ -31,7 +31,7 @@ long compile.
   `EnvironmentFile=-/etc/web-search-mcp/web-search-mcp.env`). It passes
   `systemd-analyze verify` directly (given the binary exists).
 - **`packaging/web-search-mcp.env`**: canonical systemd `EnvironmentFile` defaults
-  and commented examples (`WSM_LISTEN=127.0.0.1:8080` active, everything else
+  and commented examples (`WSM_LISTEN=127.0.0.1:8080,[::1]:8080` active, everything else
   commented, API-key policy notes). Packages ship it verbatim (or byte-identical
   copy) to their respective env file paths.
 
@@ -137,7 +137,7 @@ GCC toolchain or `cargo-zigbuild`).
   - Runtime defaults: `ENV WSM_LISTEN=0.0.0.0:8080` (overrides binary's loopback
     default so container port mapping works) and `RUST_LOG=info`; `EXPOSE 8080`;
     `USER 10001:10001`; `HEALTHCHECK` runs
-    `curl -fsS "http://127.0.0.1:${WSM_LISTEN##*:}/healthz"` in shell form — the
+    `first="${WSM_LISTEN%%,*}"; curl -fsS "http://127.0.0.1:${first##*:}/healthz"` in shell form — the
     POSIX parameter expansion runs at container runtime so overriding `WSM_LISTEN`
     with a custom port (e.g. `-e WSM_LISTEN=0.0.0.0:9090`) automatically updates
     the healthcheck port too.

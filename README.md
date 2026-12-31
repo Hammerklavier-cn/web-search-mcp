@@ -130,7 +130,7 @@ sudo apt install ./dist/web-search-mcp_*_amd64.deb # Debian / Ubuntu
 
 Packages install `web-search-mcp` with a hardened systemd service and an env file
 (`/etc/sysconfig/web-search-mcp` for RPM, `/etc/default/web-search-mcp` for DEB).
-Default listen address is `127.0.0.1:8080` (loopback only).
+Default listen addresses are `127.0.0.1:8080` and `[::1]:8080` (IPv4 + IPv6 loopback only).
 
 For the `.tar.xz` archive (or manual installs to `/usr/local` or another prefix):
 
@@ -212,7 +212,7 @@ TAVILY_API_KEY=tvly-...  web-search-mcp --transport stdio --provider tavily
 
 Common runtime flags (full table in [docs/configuration.md](docs/configuration.md)):
 
-- `--listen <addr>` (`WSM_LISTEN`): HTTP listen address (default `127.0.0.1:8080`).
+- `--listen <addr>` (`WSM_LISTEN`): HTTP listen address (default `127.0.0.1:8080,[::1]:8080`, comma-separated or repeatable for multiple addresses).
 - `--allowed-host <host1,host2>` (`WSM_ALLOWED_HOSTS`): extra `Host` header values
   allowed on MCP endpoints (loopback always allowed). Set this when accessing the
   server via a public domain name.

@@ -495,9 +495,9 @@ const STATIC_CFG_ROWS: &[StaticCfgRow] = &[
         category: "网络与传输",
         flag: "--listen <addr>",
         env: "WSM_LISTEN",
-        default: "127.0.0.1:8080",
+        default: "127.0.0.1:8080,[::1]:8080",
         scope: "HTTP",
-        desc: "HTTP 监听地址。Docker 镜像内默认覆盖为 0.0.0.0:8080。",
+        desc: "HTTP 监听地址，可用逗号分隔或重复指定多个地址，默认同时监听 IPv4 与 IPv6 回环。Docker 镜像内默认覆盖为 0.0.0.0:8080。",
     },
     StaticCfgRow {
         category: "网络与传输",

@@ -151,7 +151,7 @@ Manual installation without install.sh:
      sudo systemctl enable --now web-search-mcp
 
 Runtime notes:
-  * HTTP mode (default): listens on WSM_LISTEN (default 127.0.0.1:8080).
+  * HTTP mode (default): listens on WSM_LISTEN (default 127.0.0.1:8080,[::1]:8080).
     Routes: POST /deepseek, POST /brave, GET /healthz.
     API keys are supplied per request by clients via
     `Authorization: Bearer <key>`; no key is stored in the env file.

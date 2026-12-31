@@ -475,14 +475,72 @@ pub fn router(ctx: Arc<AppContext>) -> axum::Router {
     app.layer(tower_http::trace::TraceLayer::new_for_http())
 }
 
-/// Bind `ctx.cfg.listen` and serve until shutdown.
+/// Bind every address in `ctx.cfg.listen` and serve until shutdown.
 pub async fn serve(ctx: Arc<AppContext>) -> Result<(), std::io::Error> {
-    let listener = tokio::net::TcpListener::bind(ctx.cfg.listen).await?;
-    tracing::info!(addr = %listener.local_addr()?, "web-search-mcp HTTP listening");
+    let mut listeners = Vec::with_capacity(ctx.cfg.listen.len());
+    let mut ipv6_loopback_err = None;
+    for addr in &ctx.cfg.listen {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                tracing::info!(addr = %listener.local_addr()?, "web-search-mcp HTTP listening");
+                listeners.push(listener);
+            }
+            Err(err) if addr.is_ipv6() && addr.ip().is_loopback() => {
+                // Keep IPv4 working on hosts/containers where IPv6 is disabled.
+                if listeners.is_empty() {
+                    ipv6_loopback_err = Some(err);
+                } else {
+                    tracing::warn!(%addr, %err, "skipping unavailable IPv6 loopback address");
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    if listeners.is_empty() {
+        return Err(ipv6_loopback_err.unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AddrNotAvailable,
+                "no listen addresses configured",
+            )
+        }));
+    }
+
     let router = router(ctx);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let mut tasks = tokio::task::JoinSet::new();
+    for listener in listeners {
+        let router = router.clone();
+        let mut shutdown_rx = shutdown_tx.subscribe();
+        tasks.spawn(async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown_rx.changed().await;
+                })
+                .await
+        });
+    }
+
+    let result = tokio::select! {
+        signal = tokio::signal::ctrl_c() => {
+            signal.map_err(|err| std::io::Error::other(format!("ctrl_c handler failed: {err}")))
+        }
+        Some(joined) = tasks.join_next() => match joined {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(err),
+            Err(err) => Err(std::io::Error::other(err)),
+        },
+    };
+    let _ = shutdown_tx.send(true);
+    while let Some(joined) = tasks.join_next().await {
+        let task_result = match joined {
+            Ok(res) => res,
+            Err(err) => Err(std::io::Error::other(err)),
+        };
+        if result.is_ok() {
+            if let Err(err) = task_result {
+                return Err(err);
+            }
+        }
+    }
+    result
 }

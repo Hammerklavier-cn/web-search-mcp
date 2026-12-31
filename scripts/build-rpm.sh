@@ -103,7 +103,7 @@ Examples:
   scripts/build-rpm.sh --binary ./web-search-mcp-aarch64 --arch arm64
 
 After installing:
-  1. Review /etc/sysconfig/web-search-mcp (default WSM_LISTEN=127.0.0.1:8080).
+  1. Review /etc/sysconfig/web-search-mcp (default WSM_LISTEN=127.0.0.1:8080,[::1]:8080).
      HTTP mode is multi-tenant: clients pass provider API keys per request via
      'Authorization: Bearer <key>'; no API key is configured server-side.
      To listen beyond loopback set WSM_LISTEN=0.0.0.0:8080 and, for non-loopback

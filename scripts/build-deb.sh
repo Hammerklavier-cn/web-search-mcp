@@ -571,7 +571,7 @@ TMP_OUT_DEB="$TMP_OUT_DIR/$FINAL_NAME"
  stdio mode reads DEEPSEEK_API_KEY and BRAVE_API_KEY from the environment.
  .
  The package installs a hardened systemd service listening on 127.0.0.1:8080
- by default, configured through /etc/default/web-search-mcp.
+ and [::1]:8080 by default, configured through /etc/default/web-search-mcp.
 EOF
 } > "$PKG_DIR/DEBIAN/control"
 chmod 0644 -- "$PKG_DIR/DEBIAN/control"

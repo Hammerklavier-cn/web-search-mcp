@@ -9,7 +9,7 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 | CLI flag | Environment variable | Default | Scope | Description |
 |---|---|---|---|---|
 | `--transport <http\|stdio>` | `WSM_TRANSPORT` | `http` | both | Transport to serve. |
-| `--listen <addr>` | `WSM_LISTEN` | `127.0.0.1:8080` | HTTP | Listen socket address. |
+| `--listen <addr>` | `WSM_LISTEN` | `127.0.0.1:8080,[::1]:8080` | HTTP | Listen socket address(es). Comma-separated or repeatable for multiple addresses (IPv4 + IPv6 loopback by default). |
 | `--provider <name>` | `WSM_PROVIDER` | `deepseek` | stdio | Provider served in stdio mode: `deepseek`, `brave`, `tavily`, `kagi`, `firecrawl`, `exa`, `bocha`, `zhipu`, `serper`, `youcom`, `linkup`, `jina`, `searxng`, `staan`, `marginalia`, `wikipedia`, `ollama` (HTTP routes by path `/<name>` instead). |
 | `--deepseek-api-key <key>` | `DEEPSEEK_API_KEY` | unset | stdio | DeepSeek API key for stdio mode (HTTP uses per-request `Authorization` header). Env value is hidden in `--help` output. |
 | `--deepseek-base-url <url>` | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | both | DeepSeek API base URL (trailing `/` stripped). Override for tests/proxies. |
