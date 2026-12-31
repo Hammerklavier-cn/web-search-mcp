@@ -1,6 +1,6 @@
 [package]
 name = "web-search-mcp"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.89"
 description = "High-performance MCP server for web search & fetch providers (DeepSeek, Brave, tavily, etc.)"
