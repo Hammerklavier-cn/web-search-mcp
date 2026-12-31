@@ -137,6 +137,10 @@ html { scroll-behavior: smooth; }
 
 body {
   margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
   font-family: var(--md-font-sans);
   font-size: 15px;
   line-height: 1.65;
@@ -217,10 +221,11 @@ code:not(pre code) {
 .md-header-actions { display: flex; align-items: center; gap: 0.5rem; }
 
 .md-main {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: 1160px;
   margin: 0 auto;
   padding: 2.5rem 1.25rem 4rem;
-  min-height: calc(100vh - 150px);
 }
 .md-footer {
   border-top: 1px solid var(--md-outline-variant);
