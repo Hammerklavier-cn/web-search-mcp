@@ -309,6 +309,7 @@ code:not(pre code) {
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .md-btn-icon:hover { background: var(--md-surface-container); }
+.md-github-link, .md-github-link:hover { text-decoration: none; }
 
 /* ---------- Chips, badges, tabs ---------- */
 .md-chip {

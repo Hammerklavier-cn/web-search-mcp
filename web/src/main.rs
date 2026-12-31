@@ -43,6 +43,16 @@ fn App() -> impl IntoView {
                     </nav>
                     <div class="md-header-actions">
                         <ThemeToggle />
+                        <a
+                            href="https://github.com/Hammerklavier-cn/web-search-mcp"
+                            class="md-btn-icon md-github-link"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="GitHub 仓库"
+                            aria-label="在新窗口打开 GitHub 仓库"
+                        >
+                            <Icon name="github" />
+                        </a>
                     </div>
                 </div>
             </header>
