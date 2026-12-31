@@ -175,26 +175,64 @@ pub fn FreeFilterBar(
 
 #[component]
 pub fn ThemeToggle() -> impl IntoView {
-    let dark = RwSignal::new(false);
-    // Read initial state from document attribute or media query on first click-free render.
-    let is_dark_now = || {
-        web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.document_element())
-            .and_then(|el| el.get_attribute("data-theme"))
-            .map(|v| v == "dark")
+    const STORAGE_KEY: &str = "wsm-theme";
+
+    let system_dark = || -> bool {
+        let Some(w) = web_sys::window() else {
+            return false;
+        };
+        let Ok(mql_fn) = js_sys::Reflect::get(&w, &"matchMedia".into()) else {
+            return false;
+        };
+        let Ok(mql_fn) = mql_fn.dyn_into::<js_sys::Function>() else {
+            return false;
+        };
+        let Ok(mql) = mql_fn.call1(&w, &"(prefers-color-scheme: dark)".into()) else {
+            return false;
+        };
+        js_sys::Reflect::get(&mql, &"matches".into())
+            .ok()
+            .and_then(|v| v.as_bool())
             .unwrap_or(false)
     };
+
+    let is_dark_now = move || match web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+        .and_then(|el| el.get_attribute("data-theme"))
+        .as_deref()
+    {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => system_dark(),
+    };
+
+    // Restore persisted theme before first render so the icon matches the page.
+    if let Some(saved) = web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(STORAGE_KEY).ok().flatten())
+        .filter(|v| v == "light" || v == "dark")
+        && let Some(el) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+    {
+        let _ = el.set_attribute("data-theme", &saved);
+    }
+
+    let dark = RwSignal::new(is_dark_now());
     let on_click = move |_| {
         let next_dark = !is_dark_now();
-        dark.set(next_dark);
+        let theme = if next_dark { "dark" } else { "light" };
         if let Some(el) = web_sys::window()
             .and_then(|w| w.document())
             .and_then(|d| d.document_element())
         {
-            let theme = if next_dark { "dark" } else { "light" };
             let _ = el.set_attribute("data-theme", theme);
         }
+        if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = s.set_item(STORAGE_KEY, theme);
+        }
+        dark.set(next_dark);
     };
     view! {
         <button

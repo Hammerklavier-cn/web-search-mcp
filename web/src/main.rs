@@ -25,8 +25,66 @@ fn console_error_panic_hook_setup() {
 
 #[component]
 fn App() -> impl IntoView {
+    // Rendered inside <Router> so `use_location()` can read route changes; keeps the
+    // active top-nav link horizontally centered on narrow (scrollable) viewports.
+    #[component]
+    fn SyncActiveNavScroll() -> impl IntoView {
+        fn scroll_active_into_center() {
+            use wasm_bindgen::JsCast;
+
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+                return;
+            };
+            let Some(doc) = document.query_selector(".md-nav").ok().flatten() else {
+                return;
+            };
+            let Some(active) = doc
+                .query_selector("a.active, a[aria-current='page']")
+                .ok()
+                .flatten()
+            else {
+                return;
+            };
+            let Some(active_html) = active.dyn_ref::<web_sys::HtmlElement>() else {
+                return;
+            };
+            // Compute the link's horizontal offset relative to the scroll container.
+            let mut offset_left = 0i32;
+            let mut node = active.clone();
+            while let Some(html) = node.dyn_ref::<web_sys::HtmlElement>() {
+                offset_left += html.offset_left();
+                match html.offset_parent() {
+                    Some(parent) if parent != doc => {
+                        node = parent;
+                    }
+                    _ => break,
+                }
+            }
+            let item_width = active_html.offset_width();
+            let container_width = doc.client_width();
+            // Direct assignment clamps to [0, scrollWidth - clientWidth] and never
+            // touches window scroll position (unlike scroll_into_view).
+            let target = offset_left - (container_width - item_width) / 2;
+            doc.set_scroll_left(target);
+        }
+
+        let location = leptos_router::hooks::use_location();
+        Effect::new(move |_| {
+            let _pathname = location.pathname.get();
+            // Run on next animation frame so aria-current / active attributes are updated.
+            let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+                scroll_active_into_center();
+            });
+            use wasm_bindgen::JsCast;
+            if let (Some(win), Ok(f)) = (web_sys::window(), cb.dyn_into::<js_sys::Function>()) {
+                let _ = win.request_animation_frame(&f);
+            }
+        });
+    }
+
     view! {
         <Router>
+            <SyncActiveNavScroll />
             <header class="md-header">
                 <div class="md-header-inner">
                     <A href="/" attr:class="md-brand">

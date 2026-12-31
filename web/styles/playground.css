@@ -33,6 +33,25 @@
   top: 84px;
   min-width: 0;
 }
+.pg-sidebar-head-side {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.pg-sidebar .pg-sidebar-toggle { display: none; }
+.pg-sidebar-collapsed-summary { display: none; }
+.pg-sidebar-summary-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.5rem;
+}
+.pg-sidebar-summary-row code {
+  font-size: 0.78rem;
+  color: var(--md-on-surface-variant);
+  word-break: break-all;
+}
 .pg-right {
   display: flex;
   flex-direction: column;
@@ -113,6 +132,13 @@
   font-size: 0.8rem;
   color: var(--md-on-surface-variant);
   margin: -0.35rem 0 0.9rem;
+}
+
+.pg-tool-desc {
+  margin: 0.4rem 0 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .pg-key-wrap { position: relative; display: block; }
@@ -636,6 +662,37 @@
 @media (max-width: 900px) {
   .pg-layout { grid-template-columns: minmax(0, 1fr); }
   .pg-sidebar { position: static; }
+  .pg-sidebar .pg-sidebar-head { flex-wrap: wrap; gap: 0.5rem; }
+  .pg-sidebar .pg-sidebar-head-side { flex-wrap: wrap; margin-left: auto; }
+  .pg-sidebar .pg-sidebar-toggle {
+    display: inline-flex;
+    padding: 0.3rem 0.6rem;
+    min-height: 32px;
+    font-size: 0.82rem;
+  }
+  .pg-sidebar-collapsed .pg-sidebar-head { margin-bottom: 0.5rem; }
+  .pg-sidebar-collapsed .pg-sidebar-collapsed-summary {
+    display: block;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--md-radius-sm);
+    background: var(--md-surface-container-low);
+    border: 1px solid var(--md-outline-variant);
+  }
+  .pg-sidebar-collapsed .pg-sidebar-summary-row { margin-bottom: 0.15rem; }
+  .pg-sidebar-body-collapsed { display: none; }
+  .pg-sidebar-body .pg-prov-grid { gap: 0.3rem; }
+  .pg-sidebar-body .pg-prov-chip { padding: 0.16rem 0.5rem; font-size: 0.76rem; }
+  .pg-sidebar-body .pg-access-summary {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    padding: 0.4rem 0.55rem;
+    margin: 0.35rem 0 0.5rem;
+  }
+  .pg-sidebar-body .pg-access-summary .provider-access-note {
+    font-size: 0.76rem;
+    line-height: 1.4;
+    margin-top: 0.15rem;
+  }
   .status-grid-2 { grid-template-columns: minmax(0, 1fr); }
   .status-stats-grid { grid-template-columns: minmax(0, 1fr); }
   .pg-hint-grid { grid-template-columns: minmax(0, 1fr); }

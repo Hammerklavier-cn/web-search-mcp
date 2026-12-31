@@ -133,7 +133,8 @@
 .docs-auth-body { flex: 1; min-width: 0; }
 .docs-auth-title-row { gap: 0.55rem; flex-wrap: wrap; }
 .docs-access-notes { margin-top: 0.4rem; }
-.docs-provider-chips { margin-top: 0.6rem; }
+.docs-provider-chips { display: flex; margin-top: 0.6rem; }
+.docs-provider-toggle { display: none; }
 .docs-free-filter-row { gap: 0.45rem; flex-wrap: wrap; }
 
 .docs-cat-chips {
@@ -195,5 +196,37 @@
 @media (max-width: 640px) {
   .docs-head {
     flex-direction: column;
+  }
+
+  .docs-provider-toggle {
+    display: inline-flex;
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding: 0.45rem 0.85rem;
+    min-height: 2.4rem;
+    border-color: var(--md-outline-variant);
+    border-radius: var(--md-radius-md);
+    background: var(--md-surface-container-low);
+    color: var(--md-on-surface);
+    text-align: left;
+    white-space: normal;
+  }
+
+  .docs-provider-toggle-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .docs-provider-toggle-action {
+    flex-shrink: 0;
+    color: var(--md-primary);
+    font-weight: 500;
+  }
+
+  .docs-provider-chips.docs-provider-chips-collapsed {
+    display: none;
   }
 }

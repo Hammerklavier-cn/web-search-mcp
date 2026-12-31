@@ -736,17 +736,6 @@ fn tool_names_for(provider_id: &str, info: &Option<InstanceInfo>) -> Vec<String>
         .unwrap_or_else(|| default_tools_for_id(provider_id))
 }
 
-fn short_tool_desc(raw: &str, max: usize) -> String {
-    let clean = raw.split('\n').next().unwrap_or("").trim().to_string();
-    if clean.chars().count() > max {
-        format!("{}…", clean.chars().take(max).collect::<String>())
-    } else if clean.is_empty() {
-        String::new()
-    } else {
-        clean
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Page component
 // ---------------------------------------------------------------------------
@@ -772,6 +761,13 @@ pub fn Playground() -> impl IntoView {
     let selected_tool = RwSignal::new(String::from("web_search"));
     let connecting = RwSignal::new(false);
     let connect_error: RwSignal<Option<String>> = RwSignal::new(None);
+    let sidebar_expanded = RwSignal::new(
+        web_sys::window()
+            .and_then(|w| w.inner_width().ok())
+            .and_then(|v| v.as_f64())
+            .map(|w| w > 900.0)
+            .unwrap_or(true),
+    );
 
     let json_mode = RwSignal::new(false);
     let form = RwSignal::new(FieldMap::new());
@@ -1154,20 +1150,49 @@ pub fn Playground() -> impl IntoView {
         <div class="pg-layout">
             <!-- Left configuration sidebar -->
             <aside class="pg-sidebar">
-                <div class="md-card-outlined pg-card">
-                    <div class="pg-card-head">
+                <div class=move || if sidebar_expanded.get() { "md-card-outlined pg-card" } else { "md-card-outlined pg-card pg-sidebar-collapsed" }>
+                    <div class="pg-card-head pg-sidebar-head">
                         <h2><Icon name="tune" /> "连接与凭证"</h2>
-                        {move || if connected.get() {
-                            view! {
-                                <span class="md-badge md-badge-success">
-                                    "已连接 · " {move || tools.get().len()} " 个工具"
-                                </span>
-                            }.into_any()
-                        } else {
-                            view! { <span class="md-badge">"未连接（调用时自动握手）"</span> }.into_any()
-                        }}
+                        <div class="pg-sidebar-head-side">
+                            {move || if connected.get() {
+                                view! {
+                                    <span class="md-badge md-badge-success">
+                                        "已连接 · " {move || tools.get().len()} " 个工具"
+                                    </span>
+                                }.into_any()
+                            } else {
+                                view! { <span class="md-badge">"未连接（调用时自动握手）"</span> }.into_any()
+                            }}
+                            <button
+                                type="button"
+                                class="md-btn md-btn-text pg-sidebar-toggle"
+                                aria-expanded=move || sidebar_expanded.get().to_string()
+                                aria-controls="pg-sidebar-body"
+                                on:click=move |_| sidebar_expanded.update(|v| *v = !*v)
+                            >
+                                {move || if sidebar_expanded.get() { "收起配置" } else { "展开配置" }}
+                            </button>
+                        </div>
                     </div>
 
+                    <div class="pg-sidebar-collapsed-summary">
+                        <div class="pg-sidebar-summary-row">
+                            <strong>{move || {
+                                let fallback = provider.get();
+                                current_meta.get().map(|m| m.display_name).unwrap_or(fallback)
+                            }}</strong>
+                            <code>{move || current_path.get()}</code>
+                        </div>
+                        <span class="md-hint">
+                            {move || if api_key.get().trim().is_empty() { "未填写 API Key" } else { "已填写 API Key" }}
+                            " · 点「展开配置」切换供应商或修改凭证"
+                        </span>
+                    </div>
+
+                    <div
+                        id="pg-sidebar-body"
+                        class=move || if sidebar_expanded.get() { "pg-sidebar-body" } else { "pg-sidebar-body pg-sidebar-body-collapsed" }
+                    >
                     <div class="md-field">
                         <span class="md-label">"Provider（MCP 端点路径）"</span>
                         <FreeFilterBar filter=prov_filter compact=true />
@@ -1227,13 +1252,6 @@ pub fn Playground() -> impl IntoView {
                             <div class="md-banner md-banner-warn pg-inline-banner">
                                 <Icon name="warning" />
                                 <div>"当前二进制未编译该 provider（Cargo feature 未启用），无法调用。请切换到另一个已启用的 provider，或使用对应 feature 重新编译。"</div>
-                            </div>
-                        }.into_any()
-                    } else if let Some(info) = instance_info.get() {
-                        let list = info.providers.join("、");
-                        view! {
-                            <div class="pg-enabled-line">
-                                "实例已启用：" <code>{list}</code>
                             </div>
                         }.into_any()
                     } else {
@@ -1355,6 +1373,7 @@ pub fn Playground() -> impl IntoView {
                             <div class="pg-pre-wrap">{err}</div>
                         </div>
                     })}
+                    </div>
                 </div>
             </aside>
 
@@ -1393,14 +1412,6 @@ pub fn Playground() -> impl IntoView {
                             {move || {
                                 let list = tools.get();
                                 list.into_iter().map(|t| {
-                                    let label = {
-                                        let desc = short_tool_desc(&t.description, 46);
-                                        if desc.is_empty() {
-                                            t.name.clone()
-                                        } else {
-                                            format!("{} — {}", t.name, desc)
-                                        }
-                                    };
                                     let name_val = t.name.clone();
                                     let name_sel = t.name.clone();
                                     view! {
@@ -1408,12 +1419,32 @@ pub fn Playground() -> impl IntoView {
                                             value=name_val
                                             prop:selected=move || selected_tool.get() == name_sel
                                         >
-                                            {label}
+                                            {t.name.clone()}
                                         </option>
                                     }
                                 }).collect_view()
                             }}
                         </select>
+                        {move || {
+                            tools
+                                .get()
+                                .into_iter()
+                                .find(|t| t.name == selected_tool.get())
+                                .map(|t| {
+                                    let desc = t.description.trim().to_string();
+                                    if desc.is_empty() {
+                                        view! {
+                                            <p class="md-hint pg-tool-desc">"暂无工具描述"</p>
+                                        }
+                                        .into_any()
+                                    } else {
+                                        view! {
+                                            <p class="md-hint pg-tool-desc">{desc}</p>
+                                        }
+                                        .into_any()
+                                    }
+                                })
+                        }}
                     </div>
 
                     <!-- Mode tabs -->

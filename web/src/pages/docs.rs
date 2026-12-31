@@ -913,6 +913,13 @@ pub fn Docs() -> impl IntoView {
     let cfg_cat = RwSignal::new("全部");
     let query = RwSignal::new(String::new());
     let prov_filter = RwSignal::new(FreeFilter::All);
+    let chips_open = RwSignal::new(
+        web_sys::window()
+            .and_then(|w| w.inner_width().ok())
+            .and_then(|w| w.as_f64())
+            .map(|w| w > 640.0)
+            .unwrap_or(true),
+    );
 
     leptos::task::spawn_local(async move {
         if let Ok(info) = fetch_instance_info().await {
@@ -1006,7 +1013,31 @@ pub fn Docs() -> impl IntoView {
                                 <span class="md-hint">"免费政策筛选："</span>
                                 <FreeFilterBar filter=prov_filter compact=true />
                             </div>
-                            <div class="docs-chip-group docs-provider-chips" role="group" aria-label="选择供应商文档">
+                            <button
+                                type="button"
+                                class="md-btn md-btn-outlined docs-provider-toggle"
+                                aria-expanded=move || chips_open.get().to_string()
+                                on:click=move |_| chips_open.update(|open| *open = !*open)
+                            >
+                                <span class="docs-provider-toggle-label">
+                                    {move || {
+                                        let meta = selected_meta.get();
+                                        format!("供应商：{}（{}）", meta.display_name, provider_path(&meta))
+                                    }}
+                                </span>
+                                <span class="docs-provider-toggle-action">
+                                    {move || if chips_open.get() { "收起 ▴" } else { "选择 ▾" }}
+                                </span>
+                            </button>
+                            <div
+                                class=move || if chips_open.get() {
+                                    "docs-chip-group docs-provider-chips"
+                                } else {
+                                    "docs-chip-group docs-provider-chips docs-provider-chips-collapsed"
+                                }
+                                role="group"
+                                aria-label="选择供应商文档"
+                            >
                                 {move || details
                                     .get()
                                     .into_iter()
@@ -1023,6 +1054,7 @@ pub fn Docs() -> impl IntoView {
                                                 on:click=move |_| {
                                                     provider.set(pid_click.clone());
                                                     tool_idx.set(0);
+                                                    chips_open.set(false);
                                                 }
                                             >
                                                 {label}
