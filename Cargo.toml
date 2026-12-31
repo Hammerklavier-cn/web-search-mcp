@@ -8,7 +8,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-default = [
+all-providers = [
     "deepseek",
     "brave",
     "tavily",
@@ -26,6 +26,9 @@ default = [
     "marginalia",
     "staan",
     "wikipedia",
+]
+default = [
+    "all-providers",
     "http",
     "stdio",
     "web",
