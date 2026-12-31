@@ -537,9 +537,7 @@ pub async fn serve(ctx: Arc<AppContext>) -> Result<(), std::io::Error> {
             Err(err) => Err(std::io::Error::other(err)),
         };
         if result.is_ok() {
-            if let Err(err) = task_result {
-                return Err(err);
-            }
+            task_result?;
         }
     }
     result
