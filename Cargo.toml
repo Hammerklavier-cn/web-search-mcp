@@ -3,7 +3,7 @@ name = "web-search-mcp"
 version = "0.2.2"
 edition = "2024"
 rust-version = "1.88"
-description = "High-performance MCP server for web search & fetch providers (DeepSeek first, Brave and others later)"
+description = "High-performance MCP server for web search & fetch providers (DeepSeek, Brave, tavily, etc.)"
 license = "AGPL-3.0-only"
 publish = false
 
