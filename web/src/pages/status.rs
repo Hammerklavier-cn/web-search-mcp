@@ -8,9 +8,10 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 use crate::api::{
-    InstanceInfo, ProviderMeta, current_origin, fetch_instance_info, key_optional, provider_path,
+    FreeFilter, InstanceInfo, ProviderMeta, current_origin, fetch_instance_info, free_tier_info,
+    key_optional, keyless_info, matches_free_filter, provider_path,
 };
-use crate::components::CopyButton;
+use crate::components::{CopyButton, FreeFilterBar, ProviderAccessBadges};
 use crate::icons::Icon;
 
 #[derive(Clone)]
@@ -128,6 +129,7 @@ fn ProviderCard(meta: ProviderMeta, enabled: bool, origin: String) -> impl IntoV
             <div class="status-subline">
                 <span class="md-badge">{meta.id.clone()}</span>
                 <code class="status-path-code">{path_label.clone()}</code>
+                <ProviderAccessBadges meta=meta.clone() />
             </div>
             <p class="status-provider-desc md-muted">{description}</p>
             <div class="status-tool-badges" aria-label="提供工具">
@@ -155,6 +157,26 @@ fn ProviderCard(meta: ProviderMeta, enabled: bool, origin: String) -> impl IntoV
                         }}
                     </span>
                 </div>
+                {if let Some(k) = keyless_info(&meta) {
+                    view! {
+                        <div class="status-meta-row status-access-row">
+                            <span class="status-meta-label">"免 Key 说明"</span>
+                            <span class="status-access-note">{k.note}</span>
+                        </div>
+                    }.into_any()
+                } else {
+                    ().into_any()
+                }}
+                {if let Some(f) = free_tier_info(&meta) {
+                    view! {
+                        <div class="status-meta-row status-access-row">
+                            <span class="status-meta-label">"免费额度"</span>
+                            <span class="status-access-note">{f.note}</span>
+                        </div>
+                    }.into_any()
+                } else {
+                    ().into_any()
+                }}
             </div>
             <div class="status-endpoint-row">
                 <code title=endpoint.clone()>{endpoint.clone()}</code>
@@ -176,6 +198,7 @@ pub fn Status() -> impl IntoView {
     let loading = RwSignal::new(false);
     let last_updated: RwSignal<Option<String>> = RwSignal::new(None);
     let auto_refresh = RwSignal::new(false);
+    let provider_filter = RwSignal::new(FreeFilter::All);
 
     start_refresh(loading, info, info_err, health, last_updated);
 
@@ -343,19 +366,34 @@ pub fn Status() -> impl IntoView {
                     <span class="status-card-icon"><Icon name="public" /></span>
                     <h2>"MCP Providers 与接入端点"</h2>
                 </div>
-                {move || info.get().map(|i| view! {
-                    <span class="md-hint">"已编译 " {i.providers.len()} " 个 provider"</span>
+                {move || info.get().map(|i| {
+                    let total = i.effective_provider_details().len();
+                    let shown = i
+                        .effective_provider_details()
+                        .iter()
+                        .filter(|m| matches_free_filter(m, provider_filter.get()))
+                        .count();
+                    view! {
+                        <span class="md-hint">"显示 " {shown} " / " {total} " 个 provider（已编译 " {i.providers.len()} " 个）"</span>
+                    }
                 })}
+            </div>
+            <div class="status-provider-filter-row">
+                <FreeFilterBar filter=provider_filter compact=true />
             </div>
             <div class="status-provider-grid">
                 {move || match info.get() {
                     Some(i) => {
                         let origin = current_origin();
                         let enabled_ids = i.providers.clone();
-                        let details = i.effective_provider_details();
+                        let details: Vec<ProviderMeta> = i
+                            .effective_provider_details()
+                            .into_iter()
+                            .filter(|m| matches_free_filter(m, provider_filter.get()))
+                            .collect();
                         if details.is_empty() {
                             return view! {
-                                <p class="md-muted">"当前实例未报告任何已编译 provider。"</p>
+                                <p class="md-muted">"当前筛选条件下没有匹配的已编译 provider。"</p>
                             }.into_any();
                         }
                         details.into_iter().map(|meta| {

@@ -53,6 +53,11 @@
   font-size: 0.9rem;
   line-height: 1.55;
 }
+.docs-auth-body { flex: 1; min-width: 0; }
+.docs-auth-title-row { gap: 0.55rem; flex-wrap: wrap; }
+.docs-access-notes { margin-top: 0.4rem; }
+.docs-provider-chips { margin-top: 0.6rem; }
+.docs-free-filter-row { gap: 0.45rem; flex-wrap: wrap; }
 
 .docs-cat-chips {
   margin-bottom: 0.75rem;

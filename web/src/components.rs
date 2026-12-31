@@ -5,13 +5,15 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::icons::Icon;
+use crate::api::{FREE_FILTERS, FreeFilter, ProviderMeta, free_tier_info, keyless_info};
+use crate::icons::{Icon, IconSized};
 
 /// Copy `text` to the system clipboard via the async Clipboard API.
 pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or("no window")?;
     let nav = window.navigator();
-    let clipboard = js_sys::Reflect::get(&nav, &"clipboard".into()).map_err(|e| format!("{e:?}"))?;
+    let clipboard =
+        js_sys::Reflect::get(&nav, &"clipboard".into()).map_err(|e| format!("{e:?}"))?;
     let write_fn = js_sys::Reflect::get(&clipboard, &"writeText".into())
         .map_err(|e| format!("{e:?}"))?
         .dyn_into::<js_sys::Function>()
@@ -22,7 +24,9 @@ pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let promise: js_sys::Promise = promise
         .dyn_into()
         .map_err(|_| "writeText did not return Promise".to_string())?;
-    JsFuture::from(promise).await.map_err(|e| format!("{e:?}"))?;
+    JsFuture::from(promise)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     Ok(())
 }
 
@@ -65,10 +69,7 @@ fn gloo_free_timeout_reset(copied: RwSignal<bool>) {
 }
 
 #[component]
-pub fn CodeBlock(
-    #[prop(default = "")] title: &'static str,
-    code: String,
-) -> impl IntoView {
+pub fn CodeBlock(#[prop(default = "")] title: &'static str, code: String) -> impl IntoView {
     view! {
         <div class="md-code-block">
             <div class="md-code-header">
@@ -76,6 +77,98 @@ pub fn CodeBlock(
                 <CopyButton text=code.clone() />
             </div>
             <pre><code>{code}</code></pre>
+        </div>
+    }
+}
+
+/// Full-size badges shown on cards / banners: green for keyless, blue for free tier.
+#[component]
+pub fn ProviderAccessBadges(meta: ProviderMeta) -> impl IntoView {
+    let keyless = keyless_info(&meta);
+    let free = free_tier_info(&meta);
+    if keyless.is_none() && free.is_none() {
+        return view! { <span></span> }.into_any();
+    }
+    view! {
+        <span class="provider-access-badges">
+            {keyless.map(|k| view! {
+                <span class="md-badge md-badge-keyless" title=k.note>
+                    <IconSized name="lock_open" size=13 />
+                    {k.label}
+                </span>
+            })}
+            {free.map(|f| view! {
+                <span class="md-badge md-badge-free" title=f.note>
+                    <IconSized name="card_giftcard" size=13 />
+                    {f.label}
+                </span>
+            })}
+        </span>
+    }
+    .into_any()
+}
+
+/// Compact tags embedded inside provider chips (at most two tiny labels).
+#[component]
+pub fn ProviderChipTags(meta: ProviderMeta) -> impl IntoView {
+    let keyless = keyless_info(&meta);
+    let free = free_tier_info(&meta);
+    view! {
+        {keyless.map(|k| view! {
+            <span class="chip-tag chip-tag-keyless">{k.short_label}</span>
+        })}
+        {free.map(|f| {
+            // When a chip already carries the keyless tag, only show the extra
+            // free-tier tag for recurring monthly allowances to avoid clutter.
+            let show = keyless.is_none() || f.short_label == "免费套餐";
+            show.then(|| view! { <span class="chip-tag chip-tag-free">{f.short_label}</span> })
+        })}
+    }
+}
+
+/// Hint lines explaining keyless limits and free-tier caveats for `meta`.
+#[component]
+pub fn ProviderAccessNotes(meta: ProviderMeta) -> impl IntoView {
+    let keyless = keyless_info(&meta);
+    let free = free_tier_info(&meta);
+    view! {
+        {keyless.map(|k| view! { <div class="provider-access-note">{k.note}</div> })}
+        {free.map(|f| view! { <div class="provider-access-note">{f.note}</div> })}
+    }
+}
+
+/// Three-way filter chip group (`全部` / `免 Key 可用` / `有免费额度`).
+#[component]
+pub fn FreeFilterBar(
+    filter: RwSignal<FreeFilter>,
+    #[prop(default = false)] compact: bool,
+) -> impl IntoView {
+    let group_cls = if compact {
+        "md-row free-filter-bar free-filter-bar-compact"
+    } else {
+        "md-row free-filter-bar"
+    };
+    view! {
+        <div class=group_cls role="group" aria-label="按免费或免 Key 筛选供应商">
+            {FREE_FILTERS.iter().copied().map(|f| {
+                let cls_f = f;
+                let key = match f {
+                    FreeFilter::All => "all",
+                    FreeFilter::Keyless => "keyless",
+                    FreeFilter::FreeAllowance => "free",
+                };
+                view! {
+                    <button
+                        type="button"
+                        data-free-filter=key
+                        class=move || if filter.get() == cls_f { "md-chip md-chip-active" } else { "md-chip" }
+                        aria-pressed=move || (filter.get() == cls_f).to_string()
+                        on:click=move |_| filter.set(f)
+                    >
+                        {f.label()}
+                    </button>
+                }
+            }).collect_view()}
         </div>
     }
 }

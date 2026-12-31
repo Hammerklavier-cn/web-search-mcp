@@ -119,6 +119,154 @@ pub fn key_optional(meta: &ProviderMeta) -> bool {
     meta.id == "searxng" || meta.auth_label.contains("无需") || meta.auth_label.contains("可选")
 }
 
+/// Badge + tooltip metadata for providers callable without a personal API key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeylessInfo {
+    /// Full badge label for detail views (e.g. "支持 Keyless").
+    pub label: &'static str,
+    /// Compact tag inside provider chips (e.g. "免 Key").
+    pub short_label: &'static str,
+    /// One-line policy note (quota sharing, non-commercial terms, etc.).
+    pub note: &'static str,
+}
+
+/// Badge + tooltip metadata for free allowances that require signing up for a
+/// free API key. Kept strictly separate from `KeylessInfo` so "free tier" never
+/// implies "no token required".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeTierInfo {
+    pub label: &'static str,
+    pub short_label: &'static str,
+    pub note: &'static str,
+}
+
+/// Filter used by provider chip groups and grids to highlight free options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreeFilter {
+    All,
+    Keyless,
+    FreeAllowance,
+}
+
+impl FreeFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Keyless => "免 Key 可用",
+            Self::FreeAllowance => "有免费额度",
+        }
+    }
+}
+
+/// Filter chips shared by Home, Status, and Playground provider selectors.
+pub const FREE_FILTERS: &[FreeFilter] = &[
+    FreeFilter::All,
+    FreeFilter::Keyless,
+    FreeFilter::FreeAllowance,
+];
+
+pub fn matches_free_filter(meta: &ProviderMeta, filter: FreeFilter) -> bool {
+    match filter {
+        FreeFilter::All => true,
+        FreeFilter::Keyless => keyless_info(meta).is_some(),
+        FreeFilter::FreeAllowance => free_tier_info(meta).is_some(),
+    }
+}
+
+/// Free/keyless badge metadata when the provider works without an API key.
+pub fn keyless_info(meta: &ProviderMeta) -> Option<KeylessInfo> {
+    let info = match meta.id.as_str() {
+        "wikipedia" => KeylessInfo {
+            label: "完全免 Key",
+            short_label: "免 Key",
+            note: "官方 MediaWiki 公开 API，无需注册、无需任何令牌（lang 可切换语言）。",
+        },
+        "tavily" => KeylessInfo {
+            label: "支持 Keyless",
+            short_label: "免 Key",
+            note: "官方 Keyless 模式无需 API Key（按出口 IP 共享限流，Keyless 遇 429 不空等重试）；传个人 Key 可获独立额度。",
+        },
+        "firecrawl" => KeylessInfo {
+            label: "支持 Keyless",
+            short_label: "免 Key",
+            note: "官方 v2 Keyless 无需 API Key（按出口 IP 每日限制请求数与 credits，Keyless 遇 429 不空等重试）；传个人 Key 额度更高。",
+        },
+        "marginalia" => KeylessInfo {
+            label: "免 Key（共享 public Key）",
+            short_label: "免 Key",
+            note: "不填 Key 时自动使用上游共享 public Key；匿名与免费结果适用 CC-BY-NC-SA 4.0 非商用许可，商用需购买商业 Key。",
+        },
+        "searxng" => KeylessInfo {
+            label: "自托管免 Key",
+            short_label: "免 Key",
+            note: "指向你自己的 SearXNG 实例（需开启 JSON format）即可免 Key；若实例开启访问保护，也可选填 Bearer Key。",
+        },
+        _ if meta.key_env.trim().is_empty() => KeylessInfo {
+            label: "无需 Key",
+            short_label: "免 Key",
+            note: "该供应商无需 API Key 即可直接调用。",
+        },
+        _ => return None,
+    };
+    Some(info)
+}
+
+/// Free allowance metadata (signup required, except where noted in `note`).
+pub fn free_tier_info(meta: &ProviderMeta) -> Option<FreeTierInfo> {
+    let info = match meta.id.as_str() {
+        "tavily" => FreeTierInfo {
+            label: "每月免费套餐",
+            short_label: "免费套餐",
+            note: "免费 Researcher 套餐每月 1,000 credits、免绑信用卡（basic search 1 credit/次）；也可不注册直接用 Keyless。",
+        },
+        "staan" => FreeTierInfo {
+            label: "每月免费额度",
+            short_label: "免费额度",
+            note: "需注册免费 API Key；官网标价每月 2,000 免费 credits（以控制台实际到账为准），仅支持 fr-fr / en-us / de-de 市场。",
+        },
+        "exa" => FreeTierInfo {
+            label: "免费 Starter 额度",
+            short_label: "免费额度",
+            note: "免费注册含 Starter 额度（具体数值以 Exa 控制台为准），需 API Key。",
+        },
+        "firecrawl" => FreeTierInfo {
+            label: "免费 Key 赠额",
+            short_label: "免费赠额",
+            note: "注册免费 API Key 可获 1,000 credits 赠送额度与更高限流；不注册也可直接用 Keyless。",
+        },
+        "ollama" => FreeTierInfo {
+            label: "免费账号额度",
+            short_label: "免费额度",
+            note: "免费 Ollama 账号即含一定云端搜索/抓取额度（官方未公布具体次数，超额返回 402/429），需在 ollama.com 免费创建 API Key。",
+        },
+        "serper" => FreeTierInfo {
+            label: "一次性注册赠额",
+            short_label: "注册赠额",
+            note: "注册一次性赠送 2,500 次查询（非每月刷新），需 API Key。",
+        },
+        // Brave intentionally excluded: since Feb 2026 there is no standalone
+        // free plan; plans include $5 monthly credit but require a credit card.
+        _ => return None,
+    };
+    Some(info)
+}
+
+pub fn has_free_or_keyless(meta: &ProviderMeta) -> bool {
+    keyless_info(meta).is_some() || free_tier_info(meta).is_some()
+}
+
+/// Combined free/keyless notes suitable for appending to a chip `title`.
+pub fn access_tooltip(meta: &ProviderMeta) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if let Some(k) = keyless_info(meta) {
+        parts.push(k.note);
+    }
+    if let Some(f) = free_tier_info(meta) {
+        parts.push(f.note);
+    }
+    parts.join("\n")
+}
+
 /// Environment variable prefix such as `TAVILY` or `SEARXNG`.
 pub fn env_prefix(meta: &ProviderMeta) -> String {
     let env = meta.key_env.trim();
@@ -164,9 +312,7 @@ pub fn default_display_name(id: &str) -> String {
 pub fn default_tools_for_id(id: &str) -> Vec<String> {
     let names: &[&str] = match id {
         "deepseek" => &["web_search", "image_search", "web_fetch"],
-        "tavily" | "kagi" | "firecrawl" | "exa" | "jina" | "ollama" => {
-            &["web_search", "web_fetch"]
-        }
+        "tavily" | "kagi" | "firecrawl" | "exa" | "jina" | "ollama" => &["web_search", "web_fetch"],
         "serper" => &["web_search", "image_search"],
         _ => &["web_search"],
     };
@@ -241,4 +387,79 @@ pub async fn fetch_instance_info() -> Result<InstanceInfo, String> {
         return Err(format!("HTTP {}", resp.status()));
     }
     resp.json::<InstanceInfo>().await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_keyless_and_free_sets_are_exact_and_disjoint_from_paid_only() {
+        let all = builtin_provider_fallback();
+        assert_eq!(all.len(), 17);
+
+        let keyless: Vec<&str> = all
+            .iter()
+            .filter(|m| keyless_info(m).is_some())
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            keyless,
+            vec!["tavily", "firecrawl", "searxng", "marginalia", "wikipedia"]
+        );
+
+        let free: Vec<&str> = all
+            .iter()
+            .filter(|m| free_tier_info(m).is_some())
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            free,
+            vec!["tavily", "firecrawl", "exa", "serper", "staan", "ollama"]
+        );
+
+        // Brave's $5 monthly credit requires a credit card and is NOT free.
+        let brave = all.iter().find(|m| m.id == "brave").unwrap();
+        assert!(keyless_info(brave).is_none());
+        assert!(free_tier_info(brave).is_none());
+        assert!(!has_free_or_keyless(brave));
+
+        // Every keyless entry must also agree with `key_optional`.
+        for meta in &all {
+            if let Some(k) = keyless_info(meta) {
+                assert!(key_optional(meta), "{} missing key_optional", meta.id);
+                assert!(matches_free_filter(meta, FreeFilter::Keyless));
+                assert!(
+                    !matches_free_filter(meta, FreeFilter::FreeAllowance)
+                        || free_tier_info(meta).is_some()
+                );
+                assert!(!k.short_label.is_empty() && !k.note.is_empty());
+            }
+            if let Some(f) = free_tier_info(meta) {
+                assert!(matches_free_filter(meta, FreeFilter::FreeAllowance));
+                assert!(!f.short_label.is_empty() && !f.note.is_empty());
+            }
+            assert!(matches_free_filter(meta, FreeFilter::All));
+        }
+    }
+
+    #[test]
+    fn normalize_preserves_wikipedia_empty_key_env() {
+        let info = InstanceInfo {
+            name: "web-search-mcp".into(),
+            version: "0".into(),
+            providers: vec!["wikipedia".into()],
+            provider_details: vec![ProviderMeta {
+                id: "wikipedia".into(),
+                ..ProviderMeta::default()
+            }],
+            cache_enabled: false,
+            max_concurrency: 64,
+            web_enabled: true,
+            repo_url: String::new(),
+        };
+        let meta = info.provider_meta("wikipedia").unwrap();
+        assert!(meta.key_env.is_empty());
+        assert!(keyless_info(&meta).is_some());
+    }
 }

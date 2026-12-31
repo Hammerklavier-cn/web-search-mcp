@@ -2,10 +2,14 @@ use leptos::prelude::*;
 use leptos_router::components::A;
 
 use crate::api::{
-    InstanceInfo, ProviderMeta, builtin_provider_fallback, current_origin, fetch_instance_info,
-    key_optional, provider_path,
+    FreeFilter, InstanceInfo, ProviderMeta, access_tooltip, builtin_provider_fallback,
+    current_origin, fetch_instance_info, free_tier_info, has_free_or_keyless, key_optional,
+    keyless_info, matches_free_filter, provider_path,
 };
-use crate::components::CodeBlock;
+use crate::components::{
+    CodeBlock, CopyButton, FreeFilterBar, ProviderAccessBadges, ProviderAccessNotes,
+    ProviderChipTags,
+};
 use crate::icons::Icon;
 
 struct Feature {
@@ -51,6 +55,7 @@ const FEATURES: &[Feature] = &[
 pub fn Home() -> impl IntoView {
     let instance = RwSignal::new(None::<Result<InstanceInfo, String>>);
     let selected_provider = RwSignal::new(String::from("deepseek"));
+    let hero_filter = RwSignal::new(FreeFilter::All);
 
     leptos::task::spawn_local(async move {
         let res = fetch_instance_info().await;
@@ -151,27 +156,43 @@ pub fn Home() -> impl IntoView {
                                         <span class="md-spacer"></span>
                                         <A href="/status" attr:class="home-status-link">"实例状态 →"</A>
                                     </div>
+                                    <div class="md-row home-status-filter-row" role="group" aria-label="首页供应商免费筛选">
+                                        <span class="md-hint">"免费筛选："</span>
+                                        <FreeFilterBar filter=hero_filter compact=true />
+                                    </div>
                                     <div class="home-status-providers" aria-label="已启用 Providers">
-                                        {list.into_iter().map(|p| {
-                                            let id = p.id.clone();
-                                            let title = if p.description.is_empty() {
-                                                format!("{}（{}）", p.display_name, p.path)
-                                            } else {
-                                                format!("{} · {}（{}）", p.display_name, p.description, p.path)
-                                            };
-                                            view! {
-                                                <a
-                                                    href="#connect"
-                                                    class="md-chip home-provider-chip"
-                                                    data-provider-id=id.clone()
-                                                    title=title
-                                                    on:click=move |_| selected_provider.set(id.clone())
-                                                >
-                                                    <span class="home-dot home-dot-live"></span>
-                                                    {p.id.clone()}
-                                                </a>
-                                            }
-                                        }).collect_view()}
+                                        {move || {
+                                            let cur_filter = hero_filter.get();
+                                            list.iter()
+                                                .filter(|p| matches_free_filter(p, cur_filter))
+                                                .map(|p| {
+                                                    let id = p.id.clone();
+                                                    let mut title = if p.description.is_empty() {
+                                                        format!("{}（{}）", p.display_name, p.path)
+                                                    } else {
+                                                        format!("{} · {}（{}）", p.display_name, p.description, p.path)
+                                                    };
+                                                    let extra = access_tooltip(p);
+                                                    if !extra.is_empty() {
+                                                        title.push('\n');
+                                                        title.push_str(&extra);
+                                                    }
+                                                    view! {
+                                                        <a
+                                                            href="#connect"
+                                                            class="md-chip home-provider-chip"
+                                                            data-provider-id=id.clone()
+                                                            title=title
+                                                            on:click=move |_| selected_provider.set(id.clone())
+                                                        >
+                                                            <span class="home-dot home-dot-live"></span>
+                                                            {p.id.clone()}
+                                                            <ProviderChipTags meta=p.clone() />
+                                                        </a>
+                                                    }
+                                                })
+                                                .collect_view()
+                                        }}
                                     </div>
                                 }.into_any()
                             },
@@ -216,6 +237,8 @@ pub fn Home() -> impl IntoView {
                 <HomeArchDiagram details=details />
             </section>
 
+            <FreeProvidersOverview details=details provider=selected_provider />
+
             <ConfigGenerator details=details provider=selected_provider />
 
             // ---------------- Bottom CTA ----------------
@@ -230,6 +253,147 @@ pub fn Home() -> impl IntoView {
                 </A>
             </section>
         </div>
+    }
+}
+
+#[component]
+fn FreeProvidersOverview(
+    details: Memo<Vec<ProviderMeta>>,
+    provider: RwSignal<String>,
+) -> impl IntoView {
+    let keyless_list = Memo::new(move |_| {
+        details
+            .get()
+            .into_iter()
+            .filter(|m| keyless_info(m).is_some())
+            .collect::<Vec<_>>()
+    });
+    let free_list = Memo::new(move |_| {
+        details
+            .get()
+            .into_iter()
+            .filter(|m| free_tier_info(m).is_some())
+            .collect::<Vec<_>>()
+    });
+
+    view! {
+        <section class="md-section home-free-section" aria-label="免费与免 Key 供应商速览">
+            <div class="md-section-head">
+                <h2>"免费 / 免 Key 方案速览"</h2>
+                <p>"免 Key 代表不用任何令牌即可直接调用；免费额度代表注册免费账号领取额度、仍需 API Key，两者分开标注不混淆。"</p>
+            </div>
+            <div class="free-overview-grid">
+                <article class="md-card-outlined free-overview-card">
+                    <h3 class="free-overview-title">
+                        <Icon name="lock_open" /> "免 Key 直接可用（无需令牌）"
+                    </h3>
+                    {move || {
+                        let list = keyless_list.get();
+                        if list.is_empty() {
+                            return view! { <p class="md-muted">"当前实例未编译启用免 Key 供应商。"</p> }.into_any();
+                        }
+                        view! {
+                            <ul class="free-overview-list">
+                                {list.into_iter().map(|meta| {
+                                    let k = keyless_info(&meta).unwrap();
+                                    let id = meta.id.clone();
+                                    let name = meta.display_name.clone();
+                                    view! {
+                                        <li class="free-overview-item">
+                                            <div class="free-overview-item-head">
+                                                <span class="free-overview-item-name">{name}</span>
+                                                <ProviderAccessBadges meta=meta.clone() />
+                                            </div>
+                                            <p>{k.note}</p>
+                                            <div class="md-row free-overview-item-actions">
+                                                <a
+                                                    href="#connect"
+                                                    class="md-btn md-btn-text free-overview-link"
+                                                    on:click=move |_| provider.set(id.clone())
+                                                >"生成接入配置 →"</a>
+                                                <A href="/playground" attr:class="md-btn md-btn-text free-overview-link">"去调试台"</A>
+                                            </div>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                        }.into_any()
+                    }}
+                </article>
+
+                <article class="md-card-outlined free-overview-card">
+                    <h3 class="free-overview-title">
+                        <Icon name="card_giftcard" /> "免费额度（需免费注册 Key）"
+                    </h3>
+                    {move || {
+                        let list = free_list.get();
+                        if list.is_empty() {
+                            return view! { <p class="md-muted">"当前实例未编译启用带免费额度的供应商。"</p> }.into_any();
+                        }
+                        view! {
+                            <ul class="free-overview-list">
+                                {list.into_iter().map(|meta| {
+                                    let f = free_tier_info(&meta).unwrap();
+                                    let id = meta.id.clone();
+                                    let name = meta.display_name.clone();
+                                    let also_keyless = keyless_info(&meta).is_some();
+                                    view! {
+                                        <li class="free-overview-item">
+                                            <div class="free-overview-item-head">
+                                                <span class="free-overview-item-name">
+                                                    {name}
+                                                    {if also_keyless {
+                                                        view! { <span class="chip-tag chip-tag-keyless">"也可免 Key"</span> }.into_any()
+                                                    } else {
+                                                        ().into_any()
+                                                    }}
+                                                </span>
+                                                <span class="md-badge md-badge-free">{f.label}</span>
+                                            </div>
+                                            <p>{f.note}</p>
+                                            <div class="md-row free-overview-item-actions">
+                                                <a
+                                                    href="#connect"
+                                                    class="md-btn md-btn-text free-overview-link"
+                                                    on:click=move |_| provider.set(id.clone())
+                                                >"生成接入配置 →"</a>
+                                            </div>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                        }.into_any()
+                    }}
+                    <p class="free-overview-footnote">
+                        "注：Brave 自 2026 年 2 月起无独立免费套餐，套餐含 $5/月赠额但需绑信用卡，故未标为免费。"
+                    </p>
+                </article>
+            </div>
+
+            <div class="md-card-outlined home-remote-mcp-card">
+                <details class="free-remote-mcp">
+                    <summary>"上游官方免 Key 远程 MCP（客户端直连，不经本服务中转）"</summary>
+                    <p class="md-muted">"以下三家提供官方免 Key 远程 MCP 端点，适合不想自己部署、也没有 Key 的场景，直接在 MCP 客户端里填 URL 即可："</p>
+                    <ul>
+                        <li>
+                            <strong>"Parallel"</strong>"（web_search / web_fetch）："
+                            <code>"https://mcp.parallel.ai/mcp"</code>
+                            <CopyButton text="https://mcp.parallel.ai/mcp".to_string() label="复制 URL" />
+                        </li>
+                        <li>
+                            <strong>"Exa"</strong>"（免 Key 试用，要求客户端出口支持纯 IPv4 直连）："
+                            <code>"https://mcp.exa.ai/mcp"</code>
+                            <CopyButton text="https://mcp.exa.ai/mcp".to_string() label="复制 URL" />
+                        </li>
+                        <li>
+                            <strong>"You.com"</strong>"（免费档 100 次查询/天）："
+                            <code>"https://api.you.com/mcp/free"</code>
+                            <CopyButton text="https://api.you.com/mcp/free".to_string() label="复制 URL" />
+                        </li>
+                    </ul>
+                </details>
+            </div>
+        </section>
     }
 }
 
@@ -342,6 +506,23 @@ fn HomeArchDiagram(details: Memo<Vec<ProviderMeta>>) -> impl IntoView {
 fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>) -> impl IntoView {
     let origin = current_origin();
     let tab = RwSignal::new("claude");
+    let filter = RwSignal::new(FreeFilter::All);
+    let filtered_details = Memo::new(move |_| {
+        details
+            .get()
+            .into_iter()
+            .filter(|p| matches_free_filter(p, filter.get()))
+            .collect::<Vec<_>>()
+    });
+    let active_provider = Memo::new(move |_| {
+        let list = filtered_details.get();
+        let cur = provider.get();
+        list.iter()
+            .find(|p| p.id == cur)
+            .or_else(|| list.first())
+            .map(|p| p.id.clone())
+            .unwrap_or(cur)
+    });
 
     view! {
         <section class="md-section" id="connect">
@@ -382,39 +563,49 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                     }).collect_view()}
                 </div>
 
-                <div class="home-provider-row">
+                <div class="md-between md-row home-provider-row home-provider-filter-row">
                     <span class="md-label">"上游服务商"</span>
+                    <FreeFilterBar filter=filter compact=true />
                 </div>
                 <div class="md-row home-chip-group home-config-chips" role="group" aria-label="上游服务商选择">
                     {move || {
-                        let list = details.get();
-                        list.into_iter().map(|p| {
-                            let pid_data = p.id.clone();
-                            let pid_cls = p.id.clone();
-                            let pid_aria = p.id.clone();
-                            let pid_click = p.id.clone();
-                            let label = p.display_name.clone();
-                            let title = format!("{}（{}） · {}", p.display_name, provider_path(&p), p.description);
-                            view! {
-                                <button
-                                    type="button"
-                                    data-provider-id=pid_data
-                                    class=move || if provider.get() == pid_cls { "md-chip md-chip-active" } else { "md-chip" }
-                                    aria-pressed=move || (provider.get() == pid_aria).to_string()
-                                    title=title
-                                    on:click=move |_| provider.set(pid_click.clone())
-                                >
-                                    {label}
-                                </button>
-                            }
-                        }).collect_view()
+                        filtered_details
+                            .get()
+                            .into_iter()
+                            .map(|p| {
+                                let pid_data = p.id.clone();
+                                let pid_cls = p.id.clone();
+                                let pid_aria = p.id.clone();
+                                let pid_click = p.id.clone();
+                                let label = p.display_name.clone();
+                                let extra = access_tooltip(&p);
+                                let title = if extra.is_empty() {
+                                    format!("{}（{}） · {}", p.display_name, provider_path(&p), p.description)
+                                } else {
+                                    format!("{}（{}） · {}\n{}", p.display_name, provider_path(&p), p.description, extra)
+                                };
+                                view! {
+                                    <button
+                                        type="button"
+                                        data-provider-id=pid_data
+                                        class=move || if active_provider.get() == pid_cls { "md-chip md-chip-active" } else { "md-chip" }
+                                        aria-pressed=move || (active_provider.get() == pid_aria).to_string()
+                                        title=title
+                                        on:click=move |_| provider.set(pid_click.clone())
+                                    >
+                                        {label}
+                                        <ProviderChipTags meta=p.clone() />
+                                    </button>
+                                }
+                            })
+                            .collect_view()
                     }}
                 </div>
 
                 <div class="home-config-body">
                     {move || {
-                        let list = details.get();
-                        let cur = provider.get();
+                        let list = filtered_details.get();
+                        let cur = active_provider.get();
                         let meta = list
                             .iter()
                             .find(|p| p.id == cur)
@@ -569,7 +760,12 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                             }
                         };
 
-                        let curl = if optional {
+                        let curl = if meta.key_env.is_empty() {
+                            format!(
+                                "curl -s -X POST {url} \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{}}}}'\n# {} 完全免 Key，无需任何环境变量或 Authorization 头",
+                                meta.display_name
+                            )
+                        } else if optional {
                             format!(
                                 "curl -s -X POST {url} \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{}}}}'\n# {} 无需 Key（可选环境变量 {key_env}）；如实例开启鉴权可附加：-H \"Authorization: Bearer ${{key_env}}\"",
                                 meta.display_name, key_env = key_env
@@ -580,8 +776,19 @@ fn ConfigGenerator(details: Memo<Vec<ProviderMeta>>, provider: RwSignal<String>)
                             )
                         };
 
+                        let show_access = has_free_or_keyless(&meta);
                         view! {
                             <div>
+                                {if show_access {
+                                    view! {
+                                        <div class="provider-access-summary">
+                                            <ProviderAccessBadges meta=meta.clone() />
+                                            <ProviderAccessNotes meta=meta.clone() />
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    ().into_any()
+                                }}
                                 {tab_view}
                                 <CodeBlock title="curl 直接列出工具（自检当前端点连通性）" code=curl />
                             </div>

@@ -111,6 +111,23 @@
   border-color: var(--md-primary);
   background: var(--md-surface-container);
 }
+.home-status-filter-row {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0 1rem 0.45rem;
+}
+.home-free-section .free-overview-link { font-size: 0.82rem; padding: 0.2rem 0.4rem; }
+.free-overview-item-actions { gap: 0.4rem; }
+.home-remote-mcp-card { margin-top: 1.25rem; padding: 1rem 1.4rem; }
+.provider-access-summary {
+  display: flex; flex-direction: column; gap: 0.2rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.85rem;
+  border-radius: var(--md-radius-sm);
+  background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+}
 .home-status-ver {
   font-family: var(--md-font-mono);
   font-weight: 600;

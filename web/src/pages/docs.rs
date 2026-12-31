@@ -2,8 +2,12 @@ use leptos::prelude::*;
 use leptos_router::components::A;
 
 use crate::api::{
-    ProviderMeta, builtin_provider_fallback, default_tools_for_id, env_prefix, fetch_instance_info,
-    key_optional, provider_path,
+    FreeFilter, ProviderMeta, builtin_provider_fallback, default_tools_for_id, env_prefix,
+    fetch_instance_info, has_free_or_keyless, key_optional, keyless_info, matches_free_filter,
+    provider_path,
+};
+use crate::components::{
+    FreeFilterBar, ProviderAccessBadges, ProviderAccessNotes, ProviderChipTags,
 };
 use crate::icons::Icon;
 
@@ -757,6 +761,7 @@ pub fn Docs() -> impl IntoView {
     let tool_idx = RwSignal::new(0usize);
     let cfg_cat = RwSignal::new("全部");
     let query = RwSignal::new(String::new());
+    let prov_filter = RwSignal::new(FreeFilter::All);
 
     leptos::task::spawn_local(async move {
         if let Ok(info) = fetch_instance_info().await {
@@ -774,7 +779,11 @@ pub fn Docs() -> impl IntoView {
     });
 
     let selected_meta = Memo::new(move |_| {
-        let list = details.get();
+        let list: Vec<ProviderMeta> = details
+            .get()
+            .into_iter()
+            .filter(|p| matches_free_filter(p, prov_filter.get()))
+            .collect();
         let cur = provider.get();
         list.iter()
             .find(|p| p.id == cur)
@@ -842,25 +851,35 @@ pub fn Docs() -> impl IntoView {
                 "tools" => view! {
                     <div>
                         <div class="docs-filter-row">
+                            <div class="md-row docs-free-filter-row">
+                                <span class="md-hint">"免费政策筛选："</span>
+                                <FreeFilterBar filter=prov_filter compact=true />
+                            </div>
                             <div class="docs-chip-group docs-provider-chips" role="group" aria-label="选择供应商文档">
-                                {move || details.get().into_iter().map(|p| {
-                                    let pid_active = p.id.clone();
-                                    let pid_click = p.id.clone();
-                                    let label = format!("{}（{}）", p.display_name, provider_path(&p));
-                                    view! {
-                                        <button
-                                            type="button"
-                                            data-provider-id=p.id.clone()
-                                            class=move || if provider.get() == pid_active { "md-chip md-chip-active" } else { "md-chip" }
-                                            on:click=move |_| {
-                                                provider.set(pid_click.clone());
-                                                tool_idx.set(0);
-                                            }
-                                        >
-                                            {label}
-                                        </button>
-                                    }
-                                }).collect_view()}
+                                {move || details
+                                    .get()
+                                    .into_iter()
+                                    .filter(|p| matches_free_filter(p, prov_filter.get()))
+                                    .map(|p| {
+                                        let pid_active = p.id.clone();
+                                        let pid_click = p.id.clone();
+                                        let label = format!("{}（{}）", p.display_name, provider_path(&p));
+                                        view! {
+                                            <button
+                                                type="button"
+                                                data-provider-id=p.id.clone()
+                                                class=move || if selected_meta.get().id == pid_active { "md-chip md-chip-active" } else { "md-chip" }
+                                                on:click=move |_| {
+                                                    provider.set(pid_click.clone());
+                                                    tool_idx.set(0);
+                                                }
+                                            >
+                                                {label}
+                                                <ProviderChipTags meta=p.clone() />
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
                             </div>
                         </div>
                         {move || {
@@ -868,12 +887,21 @@ pub fn Docs() -> impl IntoView {
                             let auth_note = provider_auth_note(&meta);
                             let tools = current_tools.get();
                             let q = query.get();
+                            let has_access = has_free_or_keyless(&meta);
                             view! {
                                 <div class="md-banner docs-auth-banner">
-                                    <Icon name="lock" />
-                                    <div>
-                                        <strong>{format!("{} · 鉴权与凭证", meta.display_name)}</strong>
+                                    <Icon name=if keyless_info(&meta).is_some() { "lock_open" } else { "lock" } />
+                                    <div class="docs-auth-body">
+                                        <div class="md-row docs-auth-title-row">
+                                            <strong>{format!("{} · 鉴权与凭证", meta.display_name)}</strong>
+                                            <ProviderAccessBadges meta=meta.clone() />
+                                        </div>
                                         <div class="docs-auth-note">{auth_note}</div>
+                                        {if has_access {
+                                            view! { <div class="docs-access-notes"><ProviderAccessNotes meta=meta.clone() /></div> }.into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
                                     </div>
                                 </div>
                                 {if tools.is_empty() {

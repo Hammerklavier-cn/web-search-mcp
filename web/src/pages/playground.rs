@@ -5,10 +5,13 @@ use leptos::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::api::{
-    InstanceInfo, ProviderMeta, current_origin, default_tools_for_id, endpoint_path_for,
-    fetch_instance_info, key_optional, provider_path,
+    FreeFilter, InstanceInfo, ProviderMeta, access_tooltip, current_origin, default_tools_for_id,
+    endpoint_path_for, fetch_instance_info, has_free_or_keyless, key_optional, matches_free_filter,
+    provider_path,
 };
-use crate::components::CopyButton;
+use crate::components::{
+    CopyButton, FreeFilterBar, ProviderAccessBadges, ProviderAccessNotes, ProviderChipTags,
+};
 use crate::icons::Icon;
 use crate::mcp::{FieldMap, McpSession, ToolCallOutcome, ToolInfo, fallback_tools};
 
@@ -673,7 +676,11 @@ fn examples_for(
         ("staan", "web_search") => vec![
             (
                 "英文开源搜索",
-                vec![("query", "open source llms"), ("market", "en-us"), ("count", "5")],
+                vec![
+                    ("query", "open source llms"),
+                    ("market", "en-us"),
+                    ("count", "5"),
+                ],
             ),
             (
                 "法语科技新闻",
@@ -820,6 +827,8 @@ pub fn Playground() -> impl IntoView {
             .map(|m| key_optional(&m))
             .unwrap_or(false)
     });
+
+    let prov_filter = RwSignal::new(FreeFilter::All);
 
     let endpoint_preview =
         Memo::new(move |_| McpSession::new(base_url.get(), &current_path.get(), "").endpoint_url());
@@ -1161,24 +1170,36 @@ pub fn Playground() -> impl IntoView {
 
                     <div class="md-field">
                         <span class="md-label">"Provider（MCP 端点路径）"</span>
+                        <FreeFilterBar filter=prov_filter compact=true />
                         <div class="pg-prov-grid" role="group" aria-label="Provider 选择">
                             {move || match instance_info.get() {
-                                Some(info) => info.effective_provider_details().into_iter().map(|p| {
-                                    let pid_cls = p.id.clone();
-                                    let pid_click = p.id.clone();
-                                    let title = format!("{}（{}）· 上游鉴权：{}", p.display_name, provider_path(&p), p.auth_label);
-                                    view! {
-                                        <button
-                                            type="button"
-                                            data-provider-id=p.id.clone()
-                                            class=move || if provider.get() == pid_cls { "md-chip md-chip-active pg-prov-chip" } else { "md-chip pg-prov-chip" }
-                                            title=title
-                                            on:click=move |_| select_provider(pid_click.clone())
-                                        >
-                                            {p.display_name}
-                                        </button>
-                                    }
-                                }).collect_view().into_any(),
+                                Some(info) => info.effective_provider_details().into_iter()
+                                    .filter(|p| matches_free_filter(p, prov_filter.get()))
+                                    .map(|p| {
+                                        let pid_data = p.id.clone();
+                                        let pid_cls = p.id.clone();
+                                        let pid_click = p.id.clone();
+                                        let label = p.display_name.clone();
+                                        let extra = access_tooltip(&p);
+                                        let title = if extra.is_empty() {
+                                            format!("{}（{}）· 上游鉴权：{}", label, provider_path(&p), p.auth_label)
+                                        } else {
+                                            format!("{}（{}）· 上游鉴权：{}\n{}", label, provider_path(&p), p.auth_label, extra)
+                                        };
+                                        let tags_meta = p.clone();
+                                        view! {
+                                            <button
+                                                type="button"
+                                                data-provider-id=pid_data
+                                                class=move || if provider.get() == pid_cls { "md-chip md-chip-active pg-prov-chip" } else { "md-chip pg-prov-chip" }
+                                                title=title
+                                                on:click=move |_| select_provider(pid_click.clone())
+                                            >
+                                                {label}
+                                                <ProviderChipTags meta=tags_meta />
+                                            </button>
+                                        }
+                                    }).collect_view().into_any(),
                                 None => view! {
                                     <span class="md-hint">"正在读取实例已编译的 Provider 列表…"</span>
                                 }.into_any(),
@@ -1187,6 +1208,18 @@ pub fn Playground() -> impl IntoView {
                         <div class="pg-endpoint-line">
                             <span class="md-hint">"端点路径："<code data-testid="pg-endpoint-path">{move || current_path.get()}</code></span>
                         </div>
+                        {move || current_meta.get().map(|m| {
+                            if has_free_or_keyless(&m) {
+                                view! {
+                                    <div class="pg-access-summary">
+                                        <ProviderAccessBadges meta=m.clone() />
+                                        <ProviderAccessNotes meta=m />
+                                    </div>
+                                }.into_any()
+                            } else {
+                                ().into_any()
+                            }
+                        })}
                     </div>
 
                     {move || if !provider_available.get() {

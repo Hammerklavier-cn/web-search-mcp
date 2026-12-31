@@ -507,6 +507,16 @@
   gap: 0.5rem;
 }
 .status-enabled-badge { flex-shrink: 0; }
+.status-provider-filter-row { margin: 0.5rem 0 1rem; }
+.status-access-note { font-size: 0.8rem; line-height: 1.5; }
+.pg-access-summary {
+  display: flex; flex-direction: column; gap: 0.2rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--md-radius-sm);
+  background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+}
 .status-subline {
   display: flex;
   align-items: center;
