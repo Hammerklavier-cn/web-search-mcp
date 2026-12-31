@@ -56,7 +56,7 @@ pub fn CopyButton(text: String, #[prop(default = "复制")] label: &'static str)
 
 // Minimal timeout without adding a timer crate: uses js_sys::Promise via a simple
 // non-resetting flag if set_timeout is unavailable. Uses web_sys set_timeout.
-fn gloo_free_timeout_reset(copied: RwSignal<bool>) {
+pub(crate) fn gloo_free_timeout_reset(copied: RwSignal<bool>) {
     let window = match web_sys::window() {
         Some(w) => w,
         None => return,

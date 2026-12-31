@@ -1,15 +1,127 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
+use wasm_bindgen::JsCast;
 
 use crate::api::{
-    FreeFilter, ProviderMeta, builtin_provider_fallback, default_tools_for_id, env_prefix,
-    fetch_instance_info, has_free_or_keyless, key_optional, keyless_info, matches_free_filter,
-    provider_path,
+    FreeFilter, ProviderMeta, builtin_provider_fallback, current_origin, default_tools_for_id,
+    env_prefix, fetch_instance_info, has_free_or_keyless, key_optional, keyless_info,
+    matches_free_filter, provider_path,
 };
 use crate::components::{
-    FreeFilterBar, ProviderAccessBadges, ProviderAccessNotes, ProviderChipTags,
+    CopyButton, FreeFilterBar, ProviderAccessBadges, ProviderAccessNotes, ProviderChipTags,
+    copy_to_clipboard, gloo_free_timeout_reset,
 };
 use crate::icons::Icon;
+
+/// Full MCP Streamable HTTP endpoint URL for a provider on the current origin.
+fn provider_mcp_url(meta: &ProviderMeta) -> String {
+    format!(
+        "{}{}",
+        current_origin().trim_end_matches('/'),
+        provider_path(meta)
+    )
+}
+
+fn do_copy_endpoint(url: &str, copied: RwSignal<bool>) {
+    let text = url.to_string();
+    leptos::task::spawn_local(async move {
+        if copy_to_clipboard(&text).await.is_ok() {
+            copied.set(true);
+            gloo_free_timeout_reset(copied);
+        }
+    });
+}
+
+/// Returns true when keyboard events should be left alone (typing in form fields / rich text).
+fn is_editable_target(target: Option<web_sys::EventTarget>) -> bool {
+    target
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .map(|el| {
+            matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                || el.has_attribute("contenteditable")
+        })
+        .unwrap_or(false)
+}
+
+/// Shows the selected provider's full MCP URL with one-click copy and the `C` keyboard shortcut.
+#[component]
+fn SelectedEndpointCard(url: String) -> impl IntoView {
+    let copied = RwSignal::new(false);
+
+    let url_for_click = url.clone();
+    let on_click = move |_| do_copy_endpoint(&url_for_click, copied);
+
+    let url_for_key = url.clone();
+    let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key().eq_ignore_ascii_case("c")
+            && !ev.ctrl_key()
+            && !ev.meta_key()
+            && !ev.alt_key()
+            && !ev.repeat()
+            && !is_editable_target(ev.target())
+        {
+            ev.prevent_default();
+            do_copy_endpoint(&url_for_key, copied);
+        }
+    });
+    on_cleanup(move || handle.remove());
+
+    let url_title = url.clone();
+    view! {
+        <div class="docs-endpoint-card" data-testid="docs-endpoint-card">
+            <div class="docs-endpoint-main">
+                <div class="docs-endpoint-label-row">
+                    <strong>"MCP 接入地址"</strong>
+                    <span class="md-badge md-badge-info">"Streamable HTTP"</span>
+                    <span class="md-hint">"客户端 MCP Server URL 直接填入此地址（POST）"</span>
+                </div>
+                <code class="docs-endpoint-url" title=url_title>{url}</code>
+            </div>
+            <button
+                type="button"
+                class="md-btn md-btn-tonal docs-endpoint-copy-btn"
+                title="复制 MCP 接入地址（未在输入框内时按 C 键快捷复制）"
+                on:click=on_click
+            >
+                {move || if copied.get() {
+                    view! { <Icon name="check" /> <span>"已复制"</span> }.into_any()
+                } else {
+                    view! { <Icon name="content_copy" /> <span>"复制地址"</span> <kbd class="docs-kbd">"C"</kbd> }.into_any()
+                }}
+            </button>
+        </div>
+    }
+}
+
+/// Expandable table of every provider's synthesized MCP URL for quick lookup and copy.
+#[component]
+fn AllEndpointsTable(details: RwSignal<Vec<ProviderMeta>>) -> impl IntoView {
+    view! {
+        <details class="md-card-outlined docs-all-endpoints">
+            <summary>"查看全部供应商的 MCP 接入地址速查表"</summary>
+            <div class="md-table-wrap docs-all-endpoints-table">
+                <table class="md-table">
+                    <thead>
+                        <tr><th>"供应商"</th><th>"MCP 接入地址"</th><th>"操作"</th></tr>
+                    </thead>
+                    <tbody>
+                        {move || details.get().into_iter().map(|m| {
+                            let name = if m.display_name.is_empty() { m.id.clone() } else { m.display_name.clone() };
+                            let url = provider_mcp_url(&m);
+                            view! {
+                                <tr>
+                                    <td>{name}</td>
+                                    <td><code class="docs-endpoint-table-code">{url.clone()}</code></td>
+                                    <td><CopyButton text=url label="复制" /></td>
+                                </tr>
+                            }
+                        }).collect_view()}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+}
 
 struct StaticParamRow {
     name: &'static str,
@@ -921,13 +1033,16 @@ pub fn Docs() -> impl IntoView {
                                     .collect_view()}
                             </div>
                         </div>
+                        <AllEndpointsTable details=details />
                         {move || {
                             let meta = selected_meta.get();
+                            let endpoint_url = provider_mcp_url(&meta);
                             let auth_note = provider_auth_note(&meta);
                             let tools = current_tools.get();
                             let q = query.get();
                             let has_access = has_free_or_keyless(&meta);
                             view! {
+                                <SelectedEndpointCard url=endpoint_url />
                                 <div class="md-banner docs-auth-banner">
                                     <Icon name=if keyless_info(&meta).is_some() { "lock_open" } else { "lock" } />
                                     <div class="docs-auth-body">
