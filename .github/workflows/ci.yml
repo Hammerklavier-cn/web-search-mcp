@@ -730,6 +730,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
       - name: Download all release packages
         uses: actions/download-artifact@v7
         with:
@@ -757,12 +764,72 @@ jobs:
           sha256sum -c SHA256SUMS
           ls -lh
 
-      - name: Write release notes header
+      - name: Generate changelog
+        env:
+          TAG: ${{ needs.release-prep.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Nearest ancestor tag other than the release tag itself (works for both
+          # tag pushes and workflow_dispatch builds from a branch commit).
+          PREV_TAG=$(git describe --tags --abbrev=0 --exclude "$TAG" "$GITHUB_SHA" 2>/dev/null || true)
+          if [[ -n "$PREV_TAG" ]]; then
+            RANGE="$PREV_TAG..$GITHUB_SHA"
+          else
+            RANGE="$GITHUB_SHA"
+          fi
+
+          {
+            echo "## Changelog"
+            echo
+            if [[ -n "$PREV_TAG" ]]; then
+              echo "Changes in \`$TAG\` since \`$PREV_TAG\` ([full diff](https://github.com/$GITHUB_REPOSITORY/compare/$PREV_TAG...$TAG)):"
+            else
+              echo "Changes in \`$TAG\`:"
+            fi
+            echo
+          } > changelog.md
+
+          git log --no-merges --format='%H%x09%s' "$RANGE" | awk -v repo="https://github.com/$GITHUB_REPOSITORY" '
+          BEGIN { FS = "\t" }
+          function bucket(s) {
+            if (s ~ /^feat(\([^)]*\))?!?:/) return 1
+            if (s ~ /^fix(\([^)]*\))?!?:/) return 2
+            if (s ~ /^perf(\([^)]*\))?!?:/) return 3
+            if (s ~ /^refactor(\([^)]*\))?!?:/) return 4
+            if (s ~ /^docs(\([^)]*\))?!?:/) return 5
+            return 6
+          }
+          NF >= 2 {
+            sha = substr($1, 1, 7)
+            subj = $2
+            b = bucket(subj)
+            clean = subj
+            sub(/^[a-z]+(\([^)]*\))?!?:[[:space:]]*/, "", clean)
+            items[b] = items[b] sprintf("- %s ([`%s`](%s/commit/%s))\n", clean, sha, repo, $1)
+            count[b]++
+          }
+          END {
+            titles[1] = "### Features"
+            titles[2] = "### Bug Fixes"
+            titles[3] = "### Performance Improvements"
+            titles[4] = "### Code Refactoring"
+            titles[5] = "### Documentation"
+            titles[6] = "### Other Changes"
+            for (i = 1; i <= 6; i++) {
+              if (count[i] > 0) printf "%s\n\n%s\n", titles[i], items[i]
+            }
+          }
+          ' >> changelog.md
+
+          cat changelog.md
+
+      - name: Write release notes
         env:
           VERSION: ${{ needs.release-prep.outputs.version }}
           DOCKER_IMAGE: ${{ needs.release-prep.outputs.docker_image }}
         run: |
-          cat > release-body.md <<EOF
+          cp changelog.md release-body.md
+          cat >> release-body.md <<EOF
           ## Packages and Docker image
 
           ### Container image (GHCR)

@@ -424,6 +424,10 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   `release-publish`, `release-docker`) trigger on tags `v*` or manual
   `workflow_dispatch` (`tag`, `draft` inputs) and only after all CI jobs pass.
   - Tag version must match `Cargo.toml` version (`clap` prints `CARGO_PKG_VERSION`).
+  - `release-publish` prepends a `## Changelog` section to `release-body.md`
+    built from `git log` (non-merge commits grouped by conventional-commit type)
+    between the nearest previous reachable tag and `GITHUB_SHA`; GitHub's
+    `generate_release_notes` output is still appended at the bottom.
   - Linux matrix: `ubuntu-22.04` (amd64) and `ubuntu-22.04-arm` (arm64) on `*-gnu`
     and `*-musl` targets; amd64 has baseline + `x86-64-v3` + `x86-64-v4`
     (`-C target-cpu=...`). Musl uses **rustc's self-contained musl** (default
