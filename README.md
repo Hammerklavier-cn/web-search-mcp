@@ -4,34 +4,29 @@
 
 A high-performance [MCP](https://modelcontextprotocol.io/) server written in Rust
 that exposes web **search & fetch** tools backed by upstream search providers.
-Supported providers:
+The server supports **17 providers**, each gated by a Cargo feature of the same
+name (`deepseek` … `ollama`), routed at `POST /<provider>` in HTTP mode and
+selected with `--provider <id>` in stdio mode:
 
-The server supports **17 providers** (each a Cargo feature and HTTP route):
-
-- **DeepSeek** (`/deepseek`) — web search, image search (text-to-image and
-  image-to-image), page fetch.
-- **Brave Search** (`/brave`) — web search.
-- **Tavily** (`/tavily`), **Kagi** (`/kagi`), **Firecrawl** (`/firecrawl`),
-  **Exa** (`/exa`), **Jina** (`/jina`) — web search + page fetch/Markdown extract
-  (Jina uses `r.jina.ai` Reader and `s.jina.ai` Search). **Tavily and Firecrawl
-  also work without an API key** (official Tavily keyless mode and Firecrawl v2
-  keyless endpoints, subject to upstream per-IP limits).
-- **Bocha** (`/bocha`, 博查), **Zhipu** (`/zhipu`, 智谱), **You.com** (`/youcom`) —
-  web search.
-- **Linkup** (`/linkup`) — web search + page fetch (cleaned Markdown via Linkup
-  Fetch; upstream returns no page title, so `title` is empty).
-- **Serper.dev** (`/serper`) — Google web search + text-to-image search (no fetch).
-- **SearXNG** (`/searxng`) — self-hosted metasearch, works without an API key
-  (optional Bearer token forwarded for protected instances).
-- **Staan** (`/staan`) — European web index (Qwant/Ecosia stack) web search with
-  monthly free credits; markets `fr-fr`, `en-us`, `de-de` only.
-- **Marginalia** (`/marginalia`) — independent small-web search; works keyless
-  via the shared `public` API key or a personal `API-Key` (free results under
-  CC-BY-NC-SA 4.0, non-commercial).
-- **Wikipedia** (`/wikipedia`) — keyless official MediaWiki REST search across
-  Wikipedia languages (`lang` parameter, default `WIKIPEDIA_LANG=en`).
-- **Ollama Web Search** (`/ollama`) — Ollama cloud `web_search` + `web_fetch`
-  REST API with a free Ollama account API key (`OLLAMA_API_KEY`).
+| # | Provider | HTTP route / stdio `--provider` | Tools exposed | Upstream auth (MCP client always sends `Authorization: Bearer <key>` if keyed) | Highlights |
+|---:|---|---|---|---|---|
+| 1 | DeepSeek | `/deepseek` / `deepseek` | `web_search`, `image_search`, `web_fetch` | `Bearer` (`DEEPSEEK_API_KEY`) | Web search, text-to-image & image-to-image search, page fetch, with relevance (`rerank_score`) and domain authority scores. |
+| 2 | Brave Search | `/brave` / `brave` | `web_search` | `X-Subscription-Token` | Independent web index; extra snippets merged into `summary`. No standalone free plan since Feb 2026 (plans include $5/mo credit, credit card required). |
+| 3 | Tavily | `/tavily` / `tavily` | `web_search`, `web_fetch` | `Bearer` or **Keyless** (`X-Tavily-Access-Mode: keyless`) | Search + Extract for LLMs. **Works without an API key** (Keyless mode, per-IP upstream limits); free Researcher plan also offers 1,000 credits/mo with no credit card. |
+| 4 | Kagi | `/kagi` / `kagi` | `web_search`, `web_fetch` | `Bearer` | Kagi high-quality search and page extraction (Search API + Extract API); paid account API key required. |
+| 5 | Firecrawl | `/firecrawl` / `firecrawl` | `web_search`, `web_fetch` | `Bearer` or **Keyless** (no auth header) | Search and page-to-Markdown scrape. **Works without an API key** via official v2 Keyless endpoints (per-IP daily caps); free API key grant available. |
+| 6 | Exa | `/exa` / `exa` | `web_search`, `web_fetch` | `x-api-key` | Semantic / neural search and page content extraction (client `Bearer` converted to `x-api-key`). Free Starter allowance on signup (amount per Exa console). |
+| 7 | Bocha (博查) | `/bocha` / `bocha` | `web_search` | `Bearer` | Bocha AI web search with long summaries (`summary` field). |
+| 8 | Zhipu (智谱) | `/zhipu` / `zhipu` | `web_search` | `Bearer` | Zhipu AI web search (`open.bigmodel.cn` `web_search` endpoint). |
+| 9 | Serper.dev | `/serper` / `serper` | `web_search`, `image_search` | `X-API-KEY` | Google web search and text-to-image search (`image_search` takes text only, no reverse-image search or page fetch). One-time signup grant of 2,500 queries (not monthly). |
+| 10 | You.com | `/youcom` / `youcom` | `web_search` | `X-API-Key` | You.com Search API (`ydc-index.io`, GET request converted from `Bearer`). For You.com's keyless 100 queries/day tier, see official remote MCP below. |
+| 11 | Linkup | `/linkup` / `linkup` | `web_search`, `web_fetch` | `Bearer` | Search with `depth` (`flash`/`fast`/`standard`/`deep`) and long extracted passages; `web_fetch` returns full-page Markdown (`title` empty because upstream omits it). |
+| 12 | Jina Reader / Search | `/jina` / `jina` | `web_search`, `web_fetch` | `Bearer` | Jina Search (`s.jina.ai`) and Jina Reader (`r.jina.ai`) Markdown page fetch; separate `JINA_SEARCH_BASE_URL` / `JINA_BASE_URL` overrides. |
+| 13 | SearXNG | `/searxng` / `searxng` | `web_search` | Optional `Bearer` or **no key** | Self-hosted metasearch pointed at your own `SEARXNG_BASE_URL` (JSON format enabled); no API key needed for an open instance, optional token for protected instances. |
+| 14 | Staan | `/staan` / `staan` | `web_search` | `Bearer` (`STAAN_API_KEY`) | European index (Qwant/Ecosia stack) with monthly free credits (pricing page lists 2,000/mo; verify console). Markets `fr-fr`, `en-us`, `de-de` only; `count` 1–10. |
+| 15 | Marginalia | `/marginalia` / `marginalia` | `web_search` | Optional `API-Key` (**`public` when no key**) | Independent small-web index (blogs, personal sites, plain HTML). **Works without an API key** via shared `public` key; anonymous/free results are **CC-BY-NC-SA 4.0 (non-commercial)**. |
+| 16 | Wikipedia | `/wikipedia` / `wikipedia` | `web_search` | **None** (never sends credentials upstream) | **Fully keyless** official MediaWiki REST search across Wikipedia languages via `lang` (`WIKIPEDIA_LANG` default `en`); snippets stripped of HTML, descriptive User-Agent. |
+| 17 | Ollama Web Search | `/ollama` / `ollama` | `web_search`, `web_fetch` | `Bearer` (`OLLAMA_API_KEY`) | Ollama's hosted cloud Web Search & Fetch REST API (`ollama.com`, **not** a local Ollama daemon); free Ollama account includes quota (exact limits unpublished); `count` 1–10. |
 
 Full per-provider parameters and limits: [docs/providers.md](docs/providers.md).
 
@@ -212,7 +207,7 @@ WSM_LISTEN=0.0.0.0:8080 WSM_ALLOWED_HOSTS=mcp.example.com web-search-mcp
 DEEPSEEK_API_KEY=sk-... web-search-mcp --transport stdio --provider deepseek
 BRAVE_API_KEY=BSA...    web-search-mcp --transport stdio --provider brave
 TAVILY_API_KEY=tvly-...  web-search-mcp --transport stdio --provider tavily
-# ...all providers: --provider tavily|kagi|firecrawl|exa|bocha|zhipu|serper|youcom|linkup|jina|searxng|staan|marginalia|wikipedia|ollama
+# All 17 --provider values: deepseek|brave|tavily|kagi|firecrawl|exa|bocha|zhipu|serper|youcom|linkup|jina|searxng|staan|marginalia|wikipedia|ollama
 ```
 
 Common runtime flags (full table in [docs/configuration.md](docs/configuration.md)):
@@ -228,18 +223,25 @@ Common runtime flags (full table in [docs/configuration.md](docs/configuration.m
 
 ### HTTP endpoints and authentication
 
-| Route | `Authorization` header | Tools exposed |
+| Route | `Authorization` header sent by MCP client | Tools exposed |
 |---|---|---|
 | `POST /deepseek` | `Bearer <DeepSeek API key>` | `web_search`, `image_search`, `web_fetch` |
 | `POST /brave` | `Bearer <Brave API key>` | `web_search` |
-| `POST /tavily`, `/firecrawl` | optional (`Bearer <key>` for account quota; omit for official keyless) | `web_search`, `web_fetch` |
-| `POST /kagi`, `/exa`, `/jina`, `/linkup` | `Bearer <provider API key>` | `web_search`, `web_fetch` |
-| `POST /bocha`, `/zhipu`, `/youcom` | `Bearer <provider API key>` | `web_search` |
+| `POST /tavily` | optional (`Bearer <key>` for account quota; omit for official Keyless) | `web_search`, `web_fetch` |
+| `POST /kagi` | `Bearer <Kagi API key>` | `web_search`, `web_fetch` |
+| `POST /firecrawl` | optional (`Bearer <key>` for account quota; omit for official Keyless) | `web_search`, `web_fetch` |
+| `POST /exa` | `Bearer <Exa API key>` | `web_search`, `web_fetch` |
+| `POST /bocha` | `Bearer <Bocha API key>` | `web_search` |
+| `POST /zhipu` | `Bearer <Zhipu API key>` | `web_search` |
 | `POST /serper` | `Bearer <Serper API key>` | `web_search`, `image_search` (text-to-image) |
-| `POST /staan`, `/ollama` | `Bearer <STAAN / OLLAMA API key>` | Staan: `web_search`; Ollama: `web_search`, `web_fetch` |
-| `POST /searxng` | optional (`Bearer <token>` or none) | `web_search` |
-| `POST /marginalia` | optional (none → `API-Key: public`; Bearer → personal key) | `web_search` |
-| `POST /wikipedia` | none required (never sent upstream) | `web_search` |
+| `POST /youcom` | `Bearer <You.com API key>` | `web_search` |
+| `POST /linkup` | `Bearer <Linkup API key>` | `web_search`, `web_fetch` |
+| `POST /jina` | `Bearer <Jina API key>` | `web_search`, `web_fetch` |
+| `POST /searxng` | optional (`Bearer <token>` for protected instances, or none) | `web_search` |
+| `POST /staan` | `Bearer <Staan API key>` | `web_search` |
+| `POST /marginalia` | optional (omit → upstream `API-Key: public`; `Bearer <key>` → personal `API-Key`) | `web_search` |
+| `POST /wikipedia` | none required (never forwarded upstream) | `web_search` |
+| `POST /ollama` | `Bearer <Ollama API key>` | `web_search`, `web_fetch` |
 | `GET /healthz` | none required | Liveness probe, returns `200 ok` |
 
 In HTTP mode a missing or malformed `Authorization` header on a key-required
