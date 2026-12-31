@@ -1,0 +1,4 @@
+# Keep scripts and systemd/env packaging templates LF even on Windows checkouts
+# (CRLF in templates would leak '\r' into packaged files and maintainer scripts).
+*.sh text eol=lf
+packaging/* text eol=lf

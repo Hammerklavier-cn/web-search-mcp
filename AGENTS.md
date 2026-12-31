@@ -378,14 +378,13 @@ Gotchas learned on this repo — don't rediscover them the hard way:
     verbatim; tar.xz copies both verbatim. If you change the directive lines the
     scripts expect (`^ExecStart=`, `^EnvironmentFile=` — each must appear exactly
     once as a non-comment line), update `render_unit` and its sanity checks too.
-  - Admin config must never be overwritten on upgrade: DEB keeps the template in
-    `/usr/share/web-search-mcp/web-search-mcp.env` and `postinst` copies it to
-    `/etc/default/web-search-mcp` only if absent (deliberately NOT a dpkg conffile —
-    raw `dpkg-deb --build` never auto-generates `conffiles`; removed on `purge`).
-    Legacy DEBs shipped it as a non-conffile payload file, so `preinst upgrade`
-    moves it to `.dpkg-preserve` before dpkg unpack deletes dropped regular
-    files, `postinst` restores it, and `postrm` restores it on `abort-*`. RPM uses
-    `%config(noreplace)` on `/etc/sysconfig/...`. tar.xz `install.sh` copies env
+  - Admin config must never be overwritten on upgrade: DEB ships a **single**
+    `/etc/default/web-search-mcp` (no duplicate in `/usr/share`), deliberately
+    NOT a dpkg conffile (raw `dpkg-deb --build` never auto-generates `conffiles`).
+    `preinst` (`install|upgrade`) and `prerm` (`remove`) move an existing copy to
+    `.dpkg-preserve` before dpkg's file phase, and `postinst` (`configure`) /
+    `postrm` (`remove` and `abort-*`) move it back; only `purge` deletes it.
+    RPM uses `%config(noreplace)` on `/etc/sysconfig/...`. tar.xz `install.sh` copies env
     only if absent and updates the unit in
     `/etc/systemd/system/` only when unmodified (ignoring `ExecStart=`), else writes
     `<unit>.new` beside it. Local unit tweaks go in systemd drop-ins.

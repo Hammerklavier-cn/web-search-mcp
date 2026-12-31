@@ -139,48 +139,54 @@ jobs:
           test -x "$WORK/deb-root/usr/bin/web-search-mcp"
           verify_unit "$WORK/deb-root/lib/systemd/system/web-search-mcp.service" /usr/bin/web-search-mcp
 
-          # Env config is postinst-managed (not a dpkg conffile) and kept on upgrades
-          test ! -e "$WORK/deb-root/etc/default/web-search-mcp"
+          # Single config file at /etc/default/web-search-mcp (regular file, not a
+          # conffile; no duplicate template under /usr/share)
+          test -f "$WORK/deb-root/etc/default/web-search-mcp"
+          test ! -d "$WORK/deb-root/usr/share/web-search-mcp"
           test ! -e "$WORK/deb-ctrl/conffiles"
-          test -f "$WORK/deb-root/usr/share/web-search-mcp/web-search-mcp.env"
           mkdir -p "$WORK/stub-bin" "$WORK/deb-cfg-root"
           printf '#!/bin/sh\nexit 0\n' > "$WORK/stub-bin/systemctl"
-          chmod 0755 "$WORK/stub-bin/systemctl"
+          printf '#!/bin/sh\nexit 0\n' > "$WORK/stub-bin/deb-systemd-invoke"
+          chmod 0755 "$WORK/stub-bin/systemctl" "$WORK/stub-bin/deb-systemd-invoke"
           cp -r "$WORK/deb-root/usr" "$WORK/deb-cfg-root/"
           run_deb_script() {
             PATH="$WORK/stub-bin:$PATH" DPKG_ROOT="$WORK/deb-cfg-root" \
               DPKG_MAINTSCRIPT_PACKAGE=web-search-mcp sh "$WORK/deb-ctrl/$1" "${@:2}"
           }
+          # Fresh install: dpkg unpacks payload env file, postinst configures service
+          cp -r "$WORK/deb-root/etc" "$WORK/deb-cfg-root/"
           run_deb_script postinst configure ""
           test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          sed -i 's/^WSM_LISTEN=.*/WSM_LISTEN=127.0.0.1:19090/' \
-            "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          run_deb_script postinst configure 0.1.0-1
-          grep -qx 'WSM_LISTEN=127.0.0.1:19090' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          run_deb_script postrm remove
-          test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          run_deb_script postrm purge
-          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-
-          # Upgrade from legacy DEB that shipped /etc/default/web-search-mcp as a
-          # regular (non-conffile) payload file: dpkg would delete it during unpack
-          # because it is absent from the new payload. preinst moves it aside,
-          # postinst restores it; postrm restores it on abort.
-          run_deb_script postinst configure ""
-          sed -i 's/^WSM_LISTEN=.*/WSM_LISTEN=127.0.0.1:19093/' \
-            "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          run_deb_script preinst upgrade 0.1.0-1
-          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          test -f "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
-          run_deb_script postinst configure 0.1.0-1
-          grep -qx 'WSM_LISTEN=127.0.0.1:19093' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
           test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
 
-          # Aborted upgrade restores the moved-aside configuration too
+          # Upgrade: preinst moves admin file aside, dpkg unpacks new default,
+          # postinst restores admin's file over it (no leftover backup/template)
+          sed -i 's/^WSM_LISTEN=.*/WSM_LISTEN=127.0.0.1:19090/' \
+            "$WORK/deb-cfg-root/etc/default/web-search-mcp"
           run_deb_script preinst upgrade 0.1.0-1
           test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
-          run_deb_script postrm abort-upgrade
-          grep -qx 'WSM_LISTEN=127.0.0.1:19093' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          cp -r "$WORK/deb-root/etc/default/web-search-mcp" "$WORK/deb-cfg-root/etc/default/"
+          run_deb_script postinst configure 0.1.0-1
+          grep -qx 'WSM_LISTEN=127.0.0.1:19090' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+          test ! -d "$WORK/deb-cfg-root/usr/share/web-search-mcp"
+
+          # Plain remove: prerm moves aside before file deletion, postrm restores
+          run_deb_script prerm remove
+          rm -f "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          run_deb_script postrm remove
+          grep -qx 'WSM_LISTEN=127.0.0.1:19090' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+
+          # Aborted install restores the moved-aside file as well
+          run_deb_script preinst install
+          run_deb_script postrm abort-install
+          grep -qx 'WSM_LISTEN=127.0.0.1:19090' "$WORK/deb-cfg-root/etc/default/web-search-mcp"
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
+
+          # Purge deletes config and any stray backup
+          run_deb_script postrm purge
+          test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp"
           test ! -e "$WORK/deb-cfg-root/etc/default/web-search-mcp.dpkg-preserve"
 
           # RPM
