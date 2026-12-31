@@ -37,7 +37,7 @@ Full per-provider parameters and limits: [docs/providers.md](docs/providers.md).
   (Wikipedia entries), `/marginalia` (shared `public` key, non-commercial).
 - **Self-hosted**: `/searxng` (point `SEARXNG_BASE_URL` at your own instance with
   JSON format enabled).
-- **Free monthly allowances with signup** (some already supported):
+- **Free allowances with signup** (require an API key, supported by the routes above):
   - **Tavily**: 1,000 free credits/month, **no credit card** (basic search 1 credit).
   - **Staan**: monthly free credits on Web Search (pricing page lists 2,000 free
     credits/month; check your console) — `fr-fr`/`en-us`/`de-de` markets only.

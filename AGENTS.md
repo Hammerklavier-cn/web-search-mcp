@@ -99,7 +99,7 @@ Do **not** break these without explicit user instruction:
      `.with_json_response(true)` (`LocalSessionManager` passed as required
      placeholder; no server-side session state is kept).
    - `/deepseek` max body 48 MiB (image base64); `/brave` and all other provider routes max body 2 MiB.
-   - Both MCP routes use `.with_allowed_hosts(allowed_hosts)` where
+   - All provider MCP routes use `.with_allowed_hosts(allowed_hosts)` where
      `allowed_hosts` = `["localhost", "127.0.0.1", "::1"]` + `cfg.allowed_hosts`.
    - `GET /healthz` is a plain axum route (`200 "ok"`), outside rmcp Host checks.
    - `ConcurrencyLimitLayer::new(cfg.max_concurrency)` applies to **MCP routes
@@ -168,7 +168,7 @@ src/
 ├── tools_common.rs    # feature-independent resolve_key / into_tool_result / to_structured
 ├── tools.rs           # DeepSeek MCP tools (feature `deepseek`): WebSearchArgs, ImageSearchArgs, WebFetchArgs
 ├── tools_brave.rs     # Brave MCP tools (feature `brave`): BraveSearchArgs
-├── tools_<name>.rs    # Per-provider MCP tools for the other 11 providers (feature `<name>`)
+├── tools_<name>.rs    # Per-provider MCP tools for the other 15 providers (feature `<name>`)
 ├── server/
 │   ├── http.rs        # router(ctx) and serve(ctx): /<provider> (17 routes), /healthz (+ web router when enabled)
 │   └── stdio.rs       # stdio serve(ctx, provider, static_key)
@@ -186,7 +186,7 @@ web/                   # standalone Leptos 0.8 CSR crate (NOT in root workspace;
                          # playground.rs (online MCP console /playground), docs.rs (/docs), status.rs (/status)
 tests/
 ├── common/mod.rs      # shared test harness (ctx builder with wiremock base URLs, spawn_http_server, mcp_client)
-├── *_search.rs / deepseek_fetch.rs / deepseek_image.rs   # provider unit/integration tests against wiremock
+├── *_search.rs, *_fetch.rs, deepseek_image.rs, serper_image.rs # provider adapter tests against wiremock
 ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
 ├── e2e_http.rs, e2e_brave.rs, e2e_<name>.rs, e2e_stdio.rs # real MCP client (rmcp) end-to-end tests
 ├── multi_provider_http.rs # all routes' tools/list match EXPECTED and /api/info provider_details.tools
@@ -204,7 +204,7 @@ deny.toml              # cargo-deny bans/licenses/advisories/sources policy
 
 ### Tool handler pattern (follow for new tools/providers)
 
-All handlers in `tools.rs` / `tools_brave.rs` follow the exact same pipeline:
+All handlers in `tools.rs` / `tools_<name>.rs` follow the same pipeline:
 
 1. `let key = resolve_key(&self.static_key, &ctx)` — checks
    `ctx.extensions.get::<http::request::Parts>()` for `Authorization: Bearer`

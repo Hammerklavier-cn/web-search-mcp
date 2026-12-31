@@ -168,7 +168,7 @@ pub fn Guide() -> impl IntoView {
                                 </div>
                                 <h3>"限流、超时与重试"</h3>
                                 <ul class="guide-list">
-                                    <li>"QPS 令牌桶按 Key 指纹隔离：DeepSeek 搜索 "<code>"WSM_SEARCH_QPS"</code>"（100）、抓取 "<code>"WSM_FETCH_QPS"</code>"（25）、Brave "<code>"WSM_BRAVE_SEARCH_QPS"</code>"（20），其余供应商为 "<code>"WSM_<NAME>_SEARCH_QPS"</code>"（20）与 "<code>"WSM_<NAME>_FETCH_QPS"</code>"（25）。"</li>
+                                    <li>"QPS 令牌桶按 Key 指纹隔离：DeepSeek 搜索 "<code>"WSM_SEARCH_QPS"</code>"（100）/ 抓取 "<code>"WSM_FETCH_QPS"</code>"（25）、Brave "<code>"WSM_BRAVE_SEARCH_QPS"</code>"（20）；多数供应商 "<code>"WSM_<NAME>_SEARCH_QPS"</code>"（20）与 "<code>"WSM_<NAME>_FETCH_QPS"</code>"（25），例外：Staan（20，无 fetch）、Marginalia（1，无 fetch）、Wikipedia（2，无 fetch）、Ollama（2 / 5），而 Bocha、智谱、Serper、You.com、SearXNG 的预留 fetch 桶无工具触发。"</li>
                                     <li>"本地限流先于缓存执行，命中缓存也消耗令牌；超限时直接返回本地限流错误，不打上游。"</li>
                                     <li><code>"WSM_MAX_RETRIES"</code>"：默认 "<code>"2"</code>"（首次失败后的额外重试次数，传 0 关闭）。只对可重试错误做指数退避（如 408 / 429 限流 / 5xx 与网络、超时错误；Brave 每秒限流按 X-RateLimit-Reset 退避）。"</li>
                                     <li>"月度配额耗尽（如 Brave 429 QUOTA_LIMITED）与普通业务 4xx 错误不重试，避免白白放大上游压力。"</li>

@@ -598,6 +598,20 @@ Feature flag：`linkup`。上游 Base URL 默认 `https://api.linkup.so`（`LINK
 
 固定发送上游字段：`outputType: "searchResults"`、`includeImages: false`。
 
+### `web_search` 结果映射
+
+- `title` ← `name`（兼容 `title`）、`url` ← `url`
+- `snippet` ← `content`（≤400 字符取全文，否则取前 200 字符）
+- `summary` ← 完整 `content`（Linkup 抽取的查询相关文本，适合模型阅读）
+- `content` ← 仅 `need_content=true` 时填 `content`（查询相关片段，不保证整页正文）
+- `site_name` ← URL host（去 `www.`），`site_icon` ← `favicon`，`date` ← `publishedAt`
+- `rerank_score`、`authority` 恒为 `null`
+- `type` 非文本/web 类（如 `image`）或 `url` 为空的结果会被跳过。
+
+### 错误与重试
+
+错误 envelope `{"statusCode":400,"error":{"code":"...","message":"...","details":[...]}}` 或顶层 `{"message":...}`，现有 `Error::from_upstream` 可直接提取。`408/429/5xx`/超时/传输错误自动重试；`400/401/402` 及其他 4xx 不重试（注意 Linkup 的 `429` 也可能表示余额不足，重试耗尽后应检查余额）。
+
 ### `web_fetch` 参数
 
 上游稳定端点 `POST {base}/v1/fetch`（正式非 beta 接口），请求体只发送以下字段（其余可选字段如 `extractImages`、`includeRawContent`、`includeRawHtml`、`instructions`、`schema` 不暴露）：
@@ -617,19 +631,6 @@ Feature flag：`linkup`。上游 Base URL 默认 `https://api.linkup.so`（`LINK
 - 本地 QPS 使用独立抓取桶 `WSM_LINKUP_FETCH_QPS`（默认 `25`），与搜索桶隔离；缓存 provider 名为 `"linkup"`，缓存指纹 `params_fingerprint(&(&req, &opts))` 包含 `render_js`/`mode`，避免不同选项串缓存；仅非空 `content` 写入缓存。
 - 与搜索共用 `UpstreamClient` 默认重试策略：`408/429/5xx`/超时/传输错误自动重试，`400/401/402` 及其他 4xx 不重试。
 
-### 结果映射
-
-- `title` ← `name`（兼容 `title`）、`url` ← `url`
-- `snippet` ← `content`（≤400 字符取全文，否则取前 200 字符）
-- `summary` ← 完整 `content`（Linkup 抽取的查询相关文本，适合模型阅读）
-- `content` ← 仅 `need_content=true` 时填 `content`（查询相关片段，不保证整页正文）
-- `site_name` ← URL host（去 `www.`），`site_icon` ← `favicon`，`date` ← `publishedAt`
-- `rerank_score`、`authority` 恒为 `null`
-- `type` 非文本/web 类（如 `image`）或 `url` 为空的结果会被跳过。
-
-### 错误与重试
-
-错误 envelope `{"statusCode":400,"error":{"code":"...","message":"...","details":[...]}}` 或顶层 `{"message":...}`，现有 `Error::from_upstream` 可直接提取。`408/429/5xx`/超时/传输错误自动重试；`400/401/402` 及其他 4xx 不重试（注意 Linkup 的 `429` 也可能表示余额不足，重试耗尽后应检查余额）。
 ---
 
 ## Jina Reader / Search（`POST /jina`，stdio `--provider jina`）

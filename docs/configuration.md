@@ -33,7 +33,7 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 
 ### 各供应商专属配置（HTTP 模式 Key 均按请求传入，stdio 使用 Key 列）
 
-通用 QPS 说明：旧有供应商的 `WSM_<NAME>_SEARCH_QPS` 默认 `20`、`WSM_<NAME>_FETCH_QPS` 默认 `25`（部分不暴露 `web_fetch` 的旧供应商预留 fetch 桶但不会触发）。新增供应商中 `staan`、`marginalia`、`wikipedia` 仅提供 `web_search`（只暴露 `--<name>-search-qps`，没有 `--<name>-fetch-qps` 参数），且默认值分别为 `20`、`1`、`2`；`ollama` 的 search/fetch QPS 默认分别为 `2`、`5`。另有 `JINA_SEARCH_BASE_URL`（默认 `https://s.jina.ai`，Jina 搜索专用；`JINA_BASE_URL` 默认 `https://r.jina.ai` 用于抓取）。
+通用 QPS 说明：11 家 scaffold 供应商（`tavily`、`kagi`、`firecrawl`、`exa`、`bocha`、`zhipu`、`serper`、`youcom`、`linkup`、`jina`、`searxng`）都有 `WSM_<NAME>_SEARCH_QPS`（默认 `20`）与 `WSM_<NAME>_FETCH_QPS`（默认 `25`）两个参数。但其中 `bocha`、`zhipu`、`youcom`、`searxng`（以及有 `image_search` 但无 `web_fetch` 的 `serper`）并未暴露 `web_fetch` 工具，其 `--<name>-fetch-qps` / `WSM_<NAME>_FETCH_QPS` 为预留配置，限流桶不会被任何工具消费。`linkup` 自接入 `web_fetch` 后已实际使用 fetch 桶。新增供应商中 `staan`、`marginalia`、`wikipedia` 仅提供 `web_search` 且**没有** `--<name>-fetch-qps` 参数，search QPS 默认值分别为 `20`、`1`、`2`；`ollama` 的 search/fetch QPS 默认分别为 `2`、`5`。另有 `JINA_SEARCH_BASE_URL`（默认 `https://s.jina.ai`，Jina 搜索专用；`JINA_BASE_URL` 默认 `https://r.jina.ai` 用于抓取）。
 
 | `--provider` 值 / 路由后缀 | Key 环境变量 / CLI | Base URL 环境变量与默认值 | QPS 环境变量（默认值） |
 |---|---|---|---|
@@ -43,17 +43,17 @@ built-in defaults. Run `web-search-mcp --help` for the authoritative list.
 | `kagi` | `KAGI_API_KEY` / `--kagi-api-key` | `KAGI_BASE_URL`（默认 `https://kagi.com`） | `WSM_KAGI_SEARCH_QPS`（20）/ `WSM_KAGI_FETCH_QPS`（25） |
 | `firecrawl` | `FIRECRAWL_API_KEY` / `--firecrawl-api-key`（可选，留空走 Keyless） | `FIRECRAWL_BASE_URL`（默认 `https://api.firecrawl.dev`） | `WSM_FIRECRAWL_SEARCH_QPS`（20）/ `WSM_FIRECRAWL_FETCH_QPS`（25） |
 | `exa` | `EXA_API_KEY` / `--exa-api-key` | `EXA_BASE_URL`（默认 `https://api.exa.ai`） | `WSM_EXA_SEARCH_QPS`（20）/ `WSM_EXA_FETCH_QPS`（25） |
-| `bocha` | `BOCHA_API_KEY` / `--bocha-api-key` | `BOCHA_BASE_URL`（默认 `https://api.bochaai.com`） | `WSM_BOCHA_SEARCH_QPS`（20）/ `WSM_BOCHA_FETCH_QPS`（25） |
-| `zhipu` | `ZHIPU_API_KEY` / `--zhipu-api-key` | `ZHIPU_BASE_URL`（默认 `https://open.bigmodel.cn`） | `WSM_ZHIPU_SEARCH_QPS`（20）/ `WSM_ZHIPU_FETCH_QPS`（25） |
-| `serper` | `SERPER_API_KEY` / `--serper-api-key` | `SERPER_BASE_URL`（默认 `https://google.serper.dev`） | `WSM_SERPER_SEARCH_QPS`（20）/ `WSM_SERPER_FETCH_QPS`（25） |
-| `youcom` | `YOUCOM_API_KEY` / `--youcom-api-key` | `YOUCOM_BASE_URL`（默认 `https://ydc-index.io`） | `WSM_YOUCOM_SEARCH_QPS`（20）/ `WSM_YOUCOM_FETCH_QPS`（25） |
-| `linkup` | `LINKUP_API_KEY` / `--linkup-api-key` | `LINKUP_BASE_URL`（默认 `https://api.linkup.so`） | `WSM_LINKUP_SEARCH_QPS`（20）/ `WSM_LINKUP_FETCH_QPS`（25） |
+| `bocha` | `BOCHA_API_KEY` / `--bocha-api-key` | `BOCHA_BASE_URL`（默认 `https://api.bochaai.com`） | `WSM_BOCHA_SEARCH_QPS`（20）/ `WSM_BOCHA_FETCH_QPS`（25，预留未用） |
+| `zhipu` | `ZHIPU_API_KEY` / `--zhipu-api-key` | `ZHIPU_BASE_URL`（默认 `https://open.bigmodel.cn`） | `WSM_ZHIPU_SEARCH_QPS`（20）/ `WSM_ZHIPU_FETCH_QPS`（25，预留未用） |
+| `serper` | `SERPER_API_KEY` / `--serper-api-key` | `SERPER_BASE_URL`（默认 `https://google.serper.dev`） | `WSM_SERPER_SEARCH_QPS`（20）/ `WSM_SERPER_FETCH_QPS`（25，预留未用；`image_search` 也走 search 桶） |
+| `youcom` | `YOUCOM_API_KEY` / `--youcom-api-key` | `YOUCOM_BASE_URL`（默认 `https://ydc-index.io`） | `WSM_YOUCOM_SEARCH_QPS`（20）/ `WSM_YOUCOM_FETCH_QPS`（25，预留未用） |
+| `linkup` | `LINKUP_API_KEY` / `--linkup-api-key` | `LINKUP_BASE_URL`（默认 `https://api.linkup.so`） | `WSM_LINKUP_SEARCH_QPS`（20）/ `WSM_LINKUP_FETCH_QPS`（25，`web_fetch` 实际使用） |
 | `jina` | `JINA_API_KEY` / `--jina-api-key` | `JINA_BASE_URL`（默认 `https://r.jina.ai`；搜索 `JINA_SEARCH_BASE_URL` 默认 `https://s.jina.ai`） | `WSM_JINA_SEARCH_QPS`（20）/ `WSM_JINA_FETCH_QPS`（25） |
-| `searxng` | `SEARXNG_API_KEY` / `--searxng-api-key`（可选） | `SEARXNG_BASE_URL`（默认 `http://127.0.0.1:8888`） | `WSM_SEARXNG_SEARCH_QPS`（20） |
-| `staan` | `STAAN_API_KEY` / `--staan-api-key`（必填） | `STAAN_BASE_URL`（默认 `https://api.staan.ai`） | `WSM_STAAN_SEARCH_QPS`（20，仅 search） |
+| `searxng` | `SEARXNG_API_KEY` / `--searxng-api-key`（可选） | `SEARXNG_BASE_URL`（默认 `http://127.0.0.1:8888`） | `WSM_SEARXNG_SEARCH_QPS`（20）/ `WSM_SEARXNG_FETCH_QPS`（25，预留未用） |
+| `staan` | `STAAN_API_KEY` / `--staan-api-key`（stdio 必填） | `STAAN_BASE_URL`（默认 `https://api.staan.ai`） | `WSM_STAAN_SEARCH_QPS`（20，仅 search） |
 | `marginalia` | `MARGINALIA_API_KEY` / `--marginalia-api-key`（可选，留空用 `public`） | `MARGINALIA_BASE_URL`（默认 `https://api2.marginalia-search.com`） | `WSM_MARGINALIA_SEARCH_QPS`（1，仅 search） |
 | `wikipedia` | 无（不支持也不需要 Key） | `WIKIPEDIA_BASE_URL`（默认 `https://{lang}.wikipedia.org`，支持 `{lang}` 占位） | `WSM_WIKIPEDIA_SEARCH_QPS`（2，仅 search） |
-| `ollama` | `OLLAMA_API_KEY` / `--ollama-api-key`（必填） | `OLLAMA_BASE_URL`（默认 `https://ollama.com`） | `WSM_OLLAMA_SEARCH_QPS`（2）/ `WSM_OLLAMA_FETCH_QPS`（5） |
+| `ollama` | `OLLAMA_API_KEY` / `--ollama-api-key`（stdio 必填） | `OLLAMA_BASE_URL`（默认 `https://ollama.com`） | `WSM_OLLAMA_SEARCH_QPS`（2）/ `WSM_OLLAMA_FETCH_QPS`（5） |
 
 Wikipedia 专属附加参数：
 - `--wikipedia-lang <code>` / `WIKIPEDIA_LANG`（默认 `en`）：维基百科语言代码（2–12 位小写字母或 `-`，如 `en`、`zh`、`simple`、`zh-yue`）；`web_search` 的 `lang` 入参可单次覆盖。
@@ -87,12 +87,14 @@ Environment-only setting:
     `/v2/search` or `/v2/scrape`.
   - `marginalia`: local sentinel, adapter sends literal `API-Key: public`
     upstream; a real Bearer/`MARGINALIA_API_KEY` is sent as `API-Key: <key>`.
-  - `wikipedia`: adapter never sends any auth header and ignores keys entirely;
-    `key_env` in `/api/info` metadata is `""`.
-  For all keyless modes, anonymous callers share one local rate-limit/cache bucket
-  (except Wikipedia if caller supplies arbitrary Bearer — it is never forwarded
-  and only affects local bucketing). Supplying a personal key isolates cache and
-  per-key rate-limit buckets by key fingerprint.
+  - `wikipedia`: adapter never sends any auth header upstream and ignores keys
+    for upstream authentication; `key_env` in `/api/info` metadata is `""`.
+  For all five keyless modes the local handler behavior is identical: callers
+  that supply **no** valid Bearer token share that provider's local anonymous
+  sentinel bucket for rate-limiting and caching; callers who **do** supply a
+  Bearer token are bucketed/cached by that token's SHA-256 fingerprint locally
+  (Wikipedia still never forwards it upstream). A personal API key therefore
+  isolates local cache entries and per-key rate-limit buckets by key fingerprint.
 
 ## Caching (`src/cache.rs`)
 

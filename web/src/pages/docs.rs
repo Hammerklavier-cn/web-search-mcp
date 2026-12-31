@@ -753,6 +753,11 @@ fn build_cfg_rows(details: &[ProviderMeta]) -> Vec<CfgRow> {
             "wikipedia" | "ollama" => "2",
             _ => "20",
         };
+        let bucket_hint = if key_optional(meta) {
+            "；未带 Key 的匿名请求共享该供应商本地匿名桶".to_string()
+        } else {
+            "；按 API Key 指纹隔离限流桶".to_string()
+        };
         rows.push(CfgRow {
             category: "限流与重试".into(),
             flag: format!("--{}-search-qps <qps>", meta.id),
@@ -760,7 +765,7 @@ fn build_cfg_rows(details: &[ProviderMeta]) -> Vec<CfgRow> {
             default: search_qps_default.into(),
             scope: "both".into(),
             desc: format!(
-                "{} 搜索请求的本地 QPS 令牌桶上限（默认 {search_qps_default}；匿名请求共享匿名桶，可按上游配额调整）。",
+                "{} 搜索请求的本地 QPS 令牌桶上限（默认 {search_qps_default}{bucket_hint}，可按上游配额调整）。",
                 meta.display_name
             ),
         });
@@ -1042,7 +1047,7 @@ pub fn Docs() -> impl IntoView {
                                     <h3>"web_fetch 与多供应商适配细节"</h3>
                                     <ul class="docs-list">
                                         <li><code>web_fetch</code>" 返回 "<code>"{\"title\": \"...\", \"content\": \"<Markdown>\"}"</code>"。"</li>
-                                        <li>"是否提供网页抓取由供应商能力决定：DeepSeek、Tavily、Kagi、Firecrawl、Exa、Jina 等提供抓取工具；Brave、Serper 等未提供公开抓取端点的服务仅暴露搜索类工具。"</li>
+                                        <li>"是否提供网页抓取由供应商能力决定：提供 "<code>web_fetch</code>" 的供应商为 DeepSeek、Tavily、Kagi、Firecrawl、Exa、Linkup、Jina、Ollama 共 8 家；Brave、Bocha、Zhipu、Serper、You.com、SearXNG、Staan、Marginalia、Wikipedia 不提供网页抓取（Serper 另提供 image_search 文生图）。"</li>
                                         <li>Brave 搜索请求固定带 <code>text_decorations=false</code>" 并开启 "<code>extra_snippets=true</code>"（额外摘要片段并入 summary）。"</li>
                                     </ul>
                                 </div>
@@ -1058,6 +1063,7 @@ pub fn Docs() -> impl IntoView {
                         ("Brave RATE_LIMITED (429)", "重试", "秒级限流，按 X-RateLimit-Reset 第一个值（距现在秒数）等待后重试"),
                         ("Brave QUOTA_LIMITED (429)", "不重试", "月度配额耗尽，重试不会恢复"),
                         ("Brave 402 / 403 / 422 等", "不重试", "402 CREDIT_EXHAUSTED / USAGE_LIMIT_EXCEEDED 额度用尽，403 套餐限制，422 Token 无效或参数错误"),
+                        ("Keyless Tavily / Firecrawl、匿名 Marginalia 的 429 或配额类 503", "不重试", "免 Key 共享额度/IP 配额耗尽时单次失败即返回，不空等 Retry-After 重试；错误提示升级个人 API Key"),
                         ("其他供应商（Tavily / Exa / Serper 等）", "按适配器策略", "网络超时、连接错误与上游可重试状态码按 WSM_MAX_RETRIES 退避重试；参数校验失败与鉴权失败直接返回"),
                     ];
                     let filtered: Vec<_> = retry_rows.into_iter().filter(|(a, _, c)| matches_query(&format!("{a} {c}"), &q)).collect();
