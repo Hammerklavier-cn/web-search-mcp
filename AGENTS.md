@@ -185,13 +185,15 @@ web/                   # standalone Leptos 0.8 CSR crate (NOT in root workspace;
     └── pages/           # home.rs (overview /), guide.rs (/guide), download.rs (package selector /download),
                          # playground.rs (online MCP console /playground), docs.rs (/docs), status.rs (/status)
 tests/
-├── common/mod.rs      # shared test harness (ctx builder with wiremock base URLs, spawn_http_server, mcp_client)
-├── *_search.rs, *_fetch.rs, deepseek_image.rs, serper_image.rs # provider adapter tests against wiremock
-├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
-├── e2e_http.rs, e2e_brave.rs, e2e_<name>.rs, e2e_stdio.rs # real MCP client (rmcp) end-to-end tests
-├── multi_provider_http.rs # all routes' tools/list match EXPECTED and /api/info provider_details.tools
-├── web_ui.rs          # web UI routes/CSP/assets/404s, /api/info, --no-web, CLI parsing (works w/ real or placeholder dist)
-└── tls_smoke.rs       # #[ignore]d live network smoke test (requires internet access)
+└── integration/
+    ├── main.rs        # THE single integration test target (one linked exe; declare new files as `mod <name>;`)
+    ├── common/mod.rs  # shared test harness (ctx builder with wiremock base URLs, spawn_http_server, mcp_client)
+    ├── *_search.rs, *_fetch.rs, deepseek_image.rs, serper_image.rs # provider adapter tests against wiremock
+    ├── cache.rs, ratelimit.rs, upstream_retry.rs             # cache/limiter/retry tests
+    ├── e2e_http.rs, e2e_brave.rs, e2e_<name>.rs, e2e_stdio.rs # real MCP client (rmcp) end-to-end tests
+    ├── multi_provider_http.rs # all routes' tools/list match EXPECTED and /api/info provider_details.tools
+    ├── web_ui.rs      # web UI routes/CSP/assets/404s, /api/info, --no-web, CLI parsing (works w/ real or placeholder dist)
+    └── tls_smoke.rs   # #[ignore]d live network smoke test (requires internet access)
 scripts/               # build-web.sh (Trunk), build-docker.sh, Dockerfile (web-builder stage), Dockerfile.prebuilt,
                        # build-rpm.sh, build-deb.sh, build-tar-xz.sh, build-windows-tar-xz.sh
 packaging/             # canonical systemd templates: web-search-mcp.service + web-search-mcp.env
@@ -255,7 +257,7 @@ rate limiters, HTTP pool all live in `AppContext`).
   (never needs or forwards a key; `ProviderMeta.key_env` is `""` — frontend must not
   synthesize a fake `WIKIPEDIA_API_KEY` for empty `key_env`). Frontend `key_optional`
   checks `auth_label` for `无需`/`可选`. Keep `ProviderMeta.tools` in sync with live
-  `tools/list` (`tests/multi_provider_http.rs` enforces this).
+  `tools/list` (`tests/integration/multi_provider_http.rs` enforces this).
 
 ## Development workflow & quality gates
 
@@ -302,7 +304,7 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   `trunk` and `rustup target add wasm32-unknown-unknown`) before `cargo build
   --release` when you want the real web UI embedded. Plain `cargo test` /
   `cargo check` without a prior frontend build embed the placeholder `index.html`
-  written by `build.rs`; `tests/web_ui.rs` passes with either real or placeholder
+  written by `build.rs`; `tests/integration/web_ui.rs` passes with either real or placeholder
   `web/dist`.
 - **Parallel git worktrees + shared `CARGO_TARGET_DIR` pitfall**: Cargo on this
   Windows GNU build hashes local units identically across worktrees, so agents
@@ -311,13 +313,13 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   main checkout with a fresh target dir).
 - **`/api/info` public metadata fields**: `provider_details` intentionally exposes
   env var NAMES (`TAVILY_API_KEY`) and upstream auth header labels
-  (`X-Subscription-Token`). `tests/web_ui.rs` asserts on allowed JSON key names /
+  (`X-Subscription-Token`). `tests/integration/web_ui.rs` asserts on allowed JSON key names /
   whitelist structure, not naive substring bans on `api_key`/`token`. When
   adding/changing tools, keep `ProviderMeta.tools` in `src/provider/mod.rs` in sync
-  — `tests/multi_provider_http.rs` enforces equality with live `tools/list`.
-- **Ignored tests**: `tests/tls_smoke.rs` makes a real outbound TLS connection and is
+  — `tests/integration/multi_provider_http.rs` enforces equality with live `tools/list`.
+- **Ignored tests**: `tests/integration/tls_smoke.rs` makes a real outbound TLS connection and is
   `#[ignore]`d by default (so offline/CI runs are deterministic). Only run
-  `cargo test --test tls_smoke -- --ignored` when internet access to the real
+  `cargo test --test integration tls_smoke -- --ignored` when internet access to the real
   endpoint is available. Do not leave other tests `#[ignore]`d with stale TODO
   comments — earlier milestone TODO ignores have all been implemented.
 
@@ -329,10 +331,10 @@ Gotchas learned on this repo — don't rediscover them the hard way:
   expectations.
 - End-to-end tests spawn the real axum server on `127.0.0.1:0` (ephemeral port) and
   talk to it with `rmcp`'s real client (`common::mcp_client` for Streamable HTTP
-  with optional Bearer header; `tests/e2e_stdio.rs` spawns the compiled binary as
+  with optional Bearer header; `tests/integration/e2e_stdio.rs` spawns the compiled binary as
   a child process via `transport-child-process`).
 - Test harness helpers call `let _ = web_search_mcp::tls::install();` before
-  constructing clients (see `tests/common/mod.rs`).
+  constructing clients (see `tests/integration/common/mod.rs`).
 - Always include `tools_common`-driven error-shape assertions when changing
   handlers: `InvalidParam`/`MissingCredentials` are `Err(ErrorData)` (`-32602`),
   everything else is `Ok(CallToolResult { is_error: Some(true), ... })`.
@@ -351,7 +353,7 @@ Gotchas learned on this repo — don't rediscover them the hard way:
    all upstream parameter limits and enforce them locally before HTTP calls.
 4. If `Error::from_upstream` / `is_retryable` doesn't understand the provider's
    error envelope or rate-limit codes, extend them carefully (keep keys out of
-   messages) and update retry tests (`tests/upstream_retry.rs`).
+   messages) and update retry tests (`tests/integration/upstream_retry.rs`).
 5. Wire provider clients/fields into `AppContext` (`src/context.rs`) and create
    tools in `src/tools_<name>.rs` (gated on `feature = "<name>"` in `src/lib.rs`,
    importing shared helpers from `tools_common`).
